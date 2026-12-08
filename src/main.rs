@@ -15,6 +15,7 @@ use jineterr::{
     hub::{Hub, SessionInfo},
     recorder::Recorder,
     m3u::parse_m3u,
+    stats::{Tracked, WatchGuard, WatcherInfo, Watchers, Who},
     stream,
 };
 use serde::Deserialize;
@@ -30,6 +31,30 @@ struct App {
     hdhr_udp: Arc<std::sync::atomic::AtomicBool>,
     /// Última consulta de versión al repositorio (momento, resultado), para no repetirla en cada visita.
     update: Arc<Mutex<Option<(i64, jineterr::update::Latest)>>>,
+    /// Quién está viendo qué (límite por usuario, estadísticas e historial).
+    watch: Arc<Watchers>,
+}
+
+/// Cómo se autenticó la petición (se inserta en la petición junto al usuario).
+#[derive(Clone, Copy)]
+struct AuthVia(&'static str);
+
+/// Quién pide el stream: usuario, cómo entró, IP del cliente y User-Agent.
+fn who_of(u: &User, via: AuthVia, peer: std::net::SocketAddr, h: &HeaderMap) -> Who {
+    Who::new(u.id, &u.username, via.0, peer.ip(), h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()))
+}
+
+/// El canal es visible para el usuario (si no, se responde 404: no se revela que existe).
+fn chan_ok(u: &User, c: &Chan) -> bool {
+    u.sees_group(&c.group)
+}
+
+fn some_opt<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 type ApiErr = (StatusCode, String);
@@ -58,8 +83,12 @@ fn query_token(req: &Request) -> Option<String> {
     req.uri().query()?.split('&').find_map(|p| p.strip_prefix("token=").map(str::to_string))
 }
 
-fn lookup(a: &App, t: &str) -> Option<User> {
-    a.db.session_user(&auth::token_hash(t)).or_else(|| a.db.user_by_api_token(t))
+/// Usuario de una sesión web o de un token de API, y cuál de los dos era. Una cuenta caducada no entra.
+fn lookup(a: &App, t: &str) -> Option<(User, &'static str)> {
+    a.db.session_user(&auth::token_hash(t))
+        .map(|u| (u, "sesión web"))
+        .or_else(|| a.db.user_by_api_token(t).map(|u| (u, "token API")))
+        .filter(|(u, _)| !u.expired(now()))
 }
 
 async fn require_auth(State(a): State<App>, mut req: Request, next: Next) -> Response {
@@ -75,11 +104,12 @@ async fn require_auth(State(a): State<App>, mut req: Request, next: Next) -> Res
         }
         let cfg = hdhr_cfg(&a);
         (cfg.open && query_token(&req).as_deref() == Some(cfg.token.as_str()))
-            .then(|| User { id: 0, username: "hdhr".into(), admin: false, hash: String::new(), api_token: String::new() })
+            .then(|| (User { id: 0, username: "hdhr".into(), admin: false, hash: String::new(), api_token: String::new(), max_streams: 0, expires_at: None, groups: Vec::new() }, "HDHomeRun abierto"))
     });
     match user {
-        Some(u) => {
+        Some((u, via)) => {
             req.extensions_mut().insert(u);
+            req.extensions_mut().insert(AuthVia(via));
             next.run(req).await
         }
         None => (StatusCode::UNAUTHORIZED, "no autenticado").into_response(),
@@ -174,6 +204,9 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
     match ok {
         Some(u) => {
             a.attempts.lock().unwrap().remove(&key);
+            if u.expired(now()) {
+                return Err((StatusCode::FORBIDDEN, "la cuenta ha caducado".into()));
+            }
             Ok(session_response(&a, &u, &h))
         }
         None => {
@@ -205,7 +238,7 @@ async fn logout(State(a): State<App>, h: HeaderMap) -> Response {
 }
 
 async fn me(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "id": u.id, "username": u.username, "admin": u.admin, "api_token": u.api_token, "timeshift_minutes": a.hub.timeshift_window() / 60 }))
+    Json(serde_json::json!({ "id": u.id, "username": u.username, "admin": u.admin, "api_token": u.api_token, "timeshift_minutes": a.hub.timeshift_window() / 60, "max_streams": u.max_streams, "expires_at": u.expires_at, "groups": u.groups }))
 }
 
 async fn regen_token(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_json::Value> {
@@ -240,13 +273,64 @@ struct NewUser {
     password: String,
     #[serde(default)]
     admin: bool,
+    #[serde(default)]
+    max_streams: Option<i64>,
+    #[serde(default)]
+    expires_at: Option<i64>,
+    #[serde(default)]
+    groups: Option<Vec<String>>,
+}
+
+/// Valida los límites de un usuario: máximo de streams (0..=1000) y lista de grupos (sin repetidos).
+fn check_limits(max_streams: Option<i64>, groups: Option<Vec<String>>) -> Result<(Option<i64>, Option<Vec<String>>), ApiErr> {
+    if max_streams.is_some_and(|m| !(0..=1000).contains(&m)) {
+        return Err((StatusCode::BAD_REQUEST, "máximo de streams: de 0 (sin límite) a 1000".into()));
+    }
+    let groups = match groups {
+        Some(g) => {
+            if g.len() > 1000 || g.iter().any(|x| x.chars().count() > 200) {
+                return Err((StatusCode::BAD_REQUEST, "lista de grupos no válida".into()));
+            }
+            // Sin repetidos (sin distinguir mayúsculas) y sin espacios sobrantes.
+            let mut seen = std::collections::HashSet::new();
+            Some(g.into_iter().map(|x| x.trim().to_string()).filter(|x| seen.insert(x.to_lowercase())).collect())
+        }
+        None => None,
+    };
+    Ok((max_streams, groups))
 }
 
 async fn add_user(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewUser>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
     check_new(&b.username, &b.password)?;
+    let (max, groups) = check_limits(b.max_streams, b.groups)?;
     let id = a.db.create_user(&b.username, &auth::hash_password(&b.password), b.admin, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    a.db.set_user_limits(id, max, b.expires_at.map(Some), groups.as_deref());
     Ok(Json(serde_json::json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct UserPatch {
+    max_streams: Option<i64>,
+    /// Ausente = no se toca; `null` = sin caducidad; número = segundos Unix.
+    #[serde(default, deserialize_with = "some_opt")]
+    expires_at: Option<Option<i64>>,
+    groups: Option<Vec<String>>,
+}
+
+/// Cambia los límites de un usuario: streams simultáneos, caducidad y grupos visibles.
+async fn patch_user(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(b): Json<UserPatch>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    let target = a.db.user_by_id(id).ok_or((StatusCode::NOT_FOUND, "usuario no encontrado".into()))?;
+    let (max, groups) = check_limits(b.max_streams, b.groups)?;
+    // Nadie se queda sin administradores por una caducidad puesta sin querer.
+    if let Some(Some(t)) = b.expires_at {
+        if target.admin && t <= now() && a.db.active_admins_except(id, now()) == 0 {
+            return Err((StatusCode::CONFLICT, "no se puede caducar al último administrador activo".into()));
+        }
+    }
+    a.db.set_user_limits(id, max, b.expires_at, groups.as_deref());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_user(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
@@ -361,11 +445,12 @@ async fn delete_epg_source(State(a): State<App>, Extension(u): Extension<User>, 
 }
 
 /// Programa actual y siguiente por canal (clave: id de canal).
-async fn epg_now(State(a): State<App>) -> Json<std::collections::HashMap<i64, NowNext>> {
+async fn epg_now(State(a): State<App>, Extension(u): Extension<User>) -> Json<std::collections::HashMap<i64, NowNext>> {
     let map = a.db.now_next(now());
     Json(
         a.db.channels()
             .iter()
+            .filter(|c| chan_ok(&u, c))
             .filter_map(|c| Some((c.id, map.get(c.epg_key()?)?.clone())))
             .collect(),
     )
@@ -393,7 +478,7 @@ struct GuideItem {
 }
 
 /// Programación de todos los canales visibles en una ventana de tiempo (máx. 24 h): `{ "<id de canal>": [programas] }`.
-async fn guide_all(State(a): State<App>, axum::extract::Query(q): axum::extract::Query<GuideAllQ>) -> Json<std::collections::HashMap<i64, Vec<GuideItem>>> {
+async fn guide_all(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<GuideAllQ>) -> Json<std::collections::HashMap<i64, Vec<GuideItem>>> {
     let from = q.from.unwrap_or_else(|| now() - 3600);
     let to = q.to.unwrap_or(from + 6 * 3600).min(from + 24 * 3600).max(from + 60);
     let mut by_key: std::collections::HashMap<String, Vec<GuideItem>> = std::collections::HashMap::new();
@@ -402,7 +487,7 @@ async fn guide_all(State(a): State<App>, axum::extract::Query(q): axum::extract:
         by_key.entry(p.channel).or_default().push(GuideItem { start: p.start, stop: p.stop, title: p.title, desc });
     }
     let mut out = std::collections::HashMap::new();
-    for c in a.db.channels() {
+    for c in a.db.channels().into_iter().filter(|c| chan_ok(&u, c)) {
         if let Some(items) = c.epg_key().and_then(|k| by_key.get(k)) {
             out.insert(c.id, items.iter().map(|i| GuideItem { start: i.start, stop: i.stop, title: i.title.clone(), desc: i.desc.clone() }).collect());
         }
@@ -410,14 +495,14 @@ async fn guide_all(State(a): State<App>, axum::extract::Query(q): axum::extract:
     Json(out)
 }
 
-async fn guide(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<GuideQ>) -> Result<Json<Vec<epg::Prog>>, ApiErr> {
-    let ch = a.db.channel(id).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+async fn guide(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<GuideQ>) -> Result<Json<Vec<epg::Prog>>, ApiErr> {
+    let ch = a.db.channel(id).filter(|c| chan_ok(&u, c)).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
     let t = now();
     Ok(Json(ch.epg_key().map(|k| a.db.programmes_for(k, t - q.back.unwrap_or(0).clamp(0, 168) * 3600, t + q.hours.unwrap_or(24).clamp(1, 168) * 3600)).unwrap_or_default()))
 }
 
 async fn list(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<Chan>> {
-    let mut chans = a.db.channels();
+    let mut chans: Vec<Chan> = a.db.channels().into_iter().filter(|c| chan_ok(&u, c)).collect();
     if !u.admin {
         // La URL de origen (con las credenciales del operador, si las lleva) es solo para administradores.
         for c in &mut chans {
@@ -573,15 +658,16 @@ fn host_of(h: &HeaderMap) -> String {
     h.get("x-forwarded-host").or_else(|| h.get(header::HOST)).and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or("").trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "localhost".into())
 }
 
-fn visible(a: &App, group: &Option<String>) -> Vec<Chan> {
+/// Canales activos que `u` puede ver (si se indica) y que están en los grupos pedidos (`?group=`).
+fn visible(a: &App, u: Option<&User>, group: &Option<String>) -> Vec<Chan> {
     let groups: Vec<String> = group.iter().flat_map(|g| g.split(',')).map(|g| g.trim().to_lowercase()).filter(|g| !g.is_empty()).collect();
-    a.db.channels().into_iter().filter(|c| c.enabled && (groups.is_empty() || groups.contains(&c.group.to_lowercase()))).collect()
+    a.db.channels().into_iter().filter(|c| c.enabled && u.is_none_or(|u| chan_ok(u, c)) && (groups.is_empty() || groups.contains(&c.group.to_lowercase()))).collect()
 }
 
 async fn playlist(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
     let base = base_url(&h);
     let mut out = String::from("#EXTM3U\n");
-    for c in visible(&a, &q.group) {
+    for c in visible(&a, Some(&u), &q.group) {
         let num = c.number.map(|n| format!(" tvg-chno=\"{n}\"")).unwrap_or_default();
         out += &format!(
             "#EXTINF:-1 tvg-id=\"{}\"{num} tvg-logo=\"{}\" group-title=\"{}\",{}\n{base}/stream/{}?token={}\n",
@@ -597,8 +683,8 @@ fn dummy_key(c: &jineterr::db::Chan) -> String {
 }
 
 /// Guía XMLTV de los canales visibles (de 6 h atrás a 7 días adelante).
-async fn xmltv(State(a): State<App>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
-    let chans = visible(&a, &q.group);
+async fn xmltv(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
+    let chans = visible(&a, Some(&u), &q.group);
     let keys: std::collections::HashSet<String> = chans.iter().map(dummy_key).collect();
     let t = now();
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"jineterr\">\n");
@@ -643,7 +729,7 @@ async fn xmltv(State(a): State<App>, axum::extract::Query(q): axum::extract::Que
 }
 
 /// Respuestas de HDHomeRun compartidas por la ruta con token (`/hdhr/<token>/…`) y la raíz abierta (`/discover.json`…).
-fn hdhr_serve(a: &App, base: String, site: String, stream_token: String, file: &str, q: &PlQ) -> Response {
+fn hdhr_serve(a: &App, base: String, site: String, stream_token: String, file: &str, q: &PlQ, u: Option<&User>) -> Response {
     let cfg = hdhr_cfg(a);
     let tuners = if a.hub.max() > 0 { a.hub.max().clamp(1, 8) } else { 4 };
     let id = format!("{:08X}", cfg.id);
@@ -662,7 +748,7 @@ fn hdhr_serve(a: &App, base: String, site: String, stream_token: String, file: &
         // Plex lanza un «escaneo» con POST; aquí la lista ya está hecha.
         "lineup.post" => StatusCode::OK.into_response(),
         "lineup.json" => {
-            let lineup: Vec<_> = visible(a, &q.group)
+            let lineup: Vec<_> = visible(a, u, &q.group)
                 .iter()
                 .enumerate()
                 .map(|(i, c)| serde_json::json!({
@@ -685,11 +771,11 @@ fn hdhr_serve(a: &App, base: String, site: String, stream_token: String, file: &
 
 /// Emulación de HDHomeRun con el token de usuario en la ruta (`/hdhr/<token>/…`).
 async fn hdhr(State(a): State<App>, h: HeaderMap, Path((token, file)): Path<(String, String)>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> Response {
-    let Some(user) = a.db.user_by_api_token(&token) else {
+    let Some(user) = a.db.user_by_api_token(&token).filter(|u| !u.expired(now())) else {
         return (StatusCode::UNAUTHORIZED, "token no válido").into_response();
     };
     let site = base_url(&h);
-    hdhr_serve(&a, format!("{site}/hdhr/{token}"), site, user.api_token, &file, &q)
+    hdhr_serve(&a, format!("{site}/hdhr/{token}"), site, user.api_token.clone(), &file, &q, Some(&user))
 }
 
 /// HDHomeRun «abierto» en la raíz, sin login, como un sintonizador real (Plex solo acepta `host:puerto`).
@@ -711,7 +797,7 @@ async fn hdhr_root(State(a): State<App>, axum::extract::ConnectInfo(peer): axum:
         return (StatusCode::NOT_FOUND, "HDHomeRun abierto desactivado (actívalo en el panel)").into_response();
     }
     let site = base_url(&h);
-    hdhr_serve(&a, site.clone(), site, cfg.token, uri.path().trim_start_matches('/'), &q)
+    hdhr_serve(&a, site.clone(), site, cfg.token, uri.path().trim_start_matches('/'), &q, None)
 }
 
 async fn get_hdhr(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap) -> Result<Json<serde_json::Value>, ApiErr> {
@@ -856,16 +942,16 @@ async fn hdhr_ssdp(a: App, http_port: String) {
     }
 }
 
-async fn play_ts(s: State<App>, id: Path<i64>) -> Response {
-    play(s, id, stream::Format::Ts).await
+async fn play_ts(s: State<App>, u: Extension<User>, via: Extension<AuthVia>, peer: axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, id: Path<i64>) -> Response {
+    play(s, u, via, peer, h, id, stream::Format::Ts).await
 }
 
-async fn play_mp4(s: State<App>, id: Path<i64>) -> Response {
-    play(s, id, stream::Format::Mp4).await
+async fn play_mp4(s: State<App>, u: Extension<User>, via: Extension<AuthVia>, peer: axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, id: Path<i64>) -> Response {
+    play(s, u, via, peer, h, id, stream::Format::Mp4).await
 }
 
-async fn play(State(a): State<App>, Path(id): Path<i64>, fmt: stream::Format) -> Response {
-    let Some(ch) = a.db.channel(id).filter(|c| c.enabled) else {
+async fn play(State(a): State<App>, Extension(u): Extension<User>, Extension(via): Extension<AuthVia>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, Path(id): Path<i64>, fmt: stream::Format) -> Response {
+    let Some(ch) = a.db.channel(id).filter(|c| c.enabled && chan_ok(&u, c)) else {
         return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
     };
     let srcs = a.db.proxy_sources(ch.id);
@@ -874,14 +960,24 @@ async fn play(State(a): State<App>, Path(id): Path<i64>, fmt: stream::Format) ->
     if srcs.iter().all(|s| s.key.is_none()) && a.db.direct_play() {
         return Redirect::temporary(&ch.url).into_response();
     }
+    // El hueco del usuario se reserva antes de arrancar nada y se libera al soltarse el cuerpo de la respuesta.
+    let guard = match a.watch.enter(who_of(&u, via, peer, &h), ch.id, &ch.name, if matches!(fmt, stream::Format::Ts) { "ts" } else { "mp4" }, "live", u.max_streams) {
+        Ok(g) => g,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+    };
     match a.hub.subscribe(ch.id, &srcs, fmt).await {
-        Ok(st) => ([(header::CONTENT_TYPE, if matches!(fmt, stream::Format::Ts) { "video/mp2t" } else { "video/mp4" })], Body::from_stream(st)).into_response(),
+        Ok(st) => ([(header::CONTENT_TYPE, if matches!(fmt, stream::Format::Ts) { "video/mp2t" } else { "video/mp4" })], Body::from_stream(Tracked::new(st, guard))).into_response(),
         Err(e) => (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e).into_response(),
     }
 }
 
-async fn recordings(State(a): State<App>) -> Json<Vec<jineterr::db::Recording>> {
-    Json(a.db.recordings())
+/// Una grabación de un canal fuera de los grupos del usuario no se le muestra ni se le sirve.
+fn rec_ok(a: &App, u: &User, r: &jineterr::db::Recording) -> bool {
+    u.admin || u.groups.is_empty() || a.db.channel(r.channel_id).is_some_and(|c| chan_ok(u, &c))
+}
+
+async fn recordings(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<jineterr::db::Recording>> {
+    Json(a.db.recordings().into_iter().filter(|r| rec_ok(&a, &u, r)).collect())
 }
 
 #[derive(Deserialize)]
@@ -927,16 +1023,16 @@ async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, P
     StatusCode::NO_CONTENT
 }
 
-fn rec_path(a: &App, id: i64) -> Result<PathBuf, ApiErr> {
-    let r = a.db.recording(id).ok_or((StatusCode::NOT_FOUND, "grabación no encontrada".into()))?;
+fn rec_path(a: &App, u: &User, id: i64) -> Result<PathBuf, ApiErr> {
+    let r = a.db.recording(id).filter(|r| rec_ok(a, u, r)).ok_or((StatusCode::NOT_FOUND, "grabación no encontrada".into()))?;
     let f = r.file.ok_or((StatusCode::NOT_FOUND, "todavía no hay archivo".into()))?;
     let p = a.rec.dir.join(f);
     p.exists().then_some(p).ok_or((StatusCode::NOT_FOUND, "el archivo ya no existe".into()))
 }
 
-async fn rec_file(State(a): State<App>, Path(id): Path<i64>, req: Request) -> Response {
+async fn rec_file(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, req: Request) -> Response {
     use tower::ServiceExt;
-    match rec_path(&a, id) {
+    match rec_path(&a, &u, id) {
         Ok(p) => match tower_http::services::ServeFile::new_with_mime(p, &"video/mp2t".parse().unwrap()).oneshot(req).await {
             Ok(r) => r.into_response(),
             Err(never) => match never {},
@@ -946,8 +1042,8 @@ async fn rec_file(State(a): State<App>, Path(id): Path<i64>, req: Request) -> Re
 }
 
 /// Reproduce una grabación en el navegador: remux a MP4 fragmentado al vuelo.
-async fn rec_play(State(a): State<App>, Path(id): Path<i64>) -> Response {
-    let p = match rec_path(&a, id) {
+async fn rec_play(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Response {
+    let p = match rec_path(&a, &u, id) {
         Ok(p) => p,
         Err(e) => return e.into_response(),
     };
@@ -990,32 +1086,34 @@ struct BackQ {
     back: Option<i64>,
 }
 
-async fn timeshift_stream(a: &App, id: i64, back: Option<i64>) -> Result<impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + 'static + use<>, ApiErr> {
+async fn timeshift_stream(a: &App, u: &User, who: Who, id: i64, back: Option<i64>) -> Result<(impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + 'static + use<>, WatchGuard), ApiErr> {
     if a.hub.timeshift_window() == 0 {
         return Err((StatusCode::NOT_FOUND, "el timeshift está desactivado (arranca con --timeshift-minutes N)".into()));
     }
-    let ch = a.db.channel(id).filter(|c| c.enabled).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let ch = a.db.channel(id).filter(|c| c.enabled && chan_ok(u, c)).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let guard = a.watch.enter(who, ch.id, &ch.name, "ts", "timeshift", u.max_streams).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
     let srcs = a.db.proxy_sources(ch.id);
-    a.hub.subscribe_back(ch.id, &srcs, stream::Format::Ts, Some(back.unwrap_or(0).clamp(0, a.hub.timeshift_window()))).await.map_err(|e| (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e))
+    let st = a.hub.subscribe_back(ch.id, &srcs, stream::Format::Ts, Some(back.unwrap_or(0).clamp(0, a.hub.timeshift_window()))).await.map_err(|e| (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e))?;
+    Ok((st, guard))
 }
 
 /// `/timeshift/{id}?back=SEGUNDOS`: MPEG-TS empezando esos segundos atrás y siguiendo en directo.
-async fn timeshift_ts(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
-    match timeshift_stream(&a, id, q.back).await {
-        Ok(st) => ([(header::CONTENT_TYPE, "video/mp2t")], Body::from_stream(st)).into_response(),
+async fn timeshift_ts(State(a): State<App>, Extension(u): Extension<User>, Extension(via): Extension<AuthVia>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
+    match timeshift_stream(&a, &u, who_of(&u, via, peer, &h), id, q.back).await {
+        Ok((st, g)) => ([(header::CONTENT_TYPE, "video/mp2t")], Body::from_stream(Tracked::new(st, g))).into_response(),
         Err(e) => e.into_response(),
     }
 }
 
 /// Igual, pero remuxado a MP4 fragmentado para reproducirlo en el navegador.
-async fn timeshift_play(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
+async fn timeshift_play(State(a): State<App>, Extension(u): Extension<User>, Extension(via): Extension<AuthVia>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
     let guard = match a.hub.acquire_extra().await {
         Ok(g) => g,
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
     };
-    let st = match timeshift_stream(&a, id, q.back).await {
+    let (st, watch_guard) = match timeshift_stream(&a, &u, who_of(&u, via, peer, &h), id, q.back).await {
         Ok(s) => s,
         Err(e) => return e.into_response(),
     };
@@ -1038,11 +1136,12 @@ async fn timeshift_play(State(a): State<App>, Path(id): Path<i64>, axum::extract
             }
         }
     });
-    ([(header::CONTENT_TYPE, "video/mp4")], Body::from_stream(KeepChild { inner: tokio_util::io::ReaderStream::new(out), _child: child, _g: Some(guard) })).into_response()
+    ([(header::CONTENT_TYPE, "video/mp4")], Body::from_stream(Tracked::new(KeepChild { inner: tokio_util::io::ReaderStream::new(out), _child: child, _g: Some(guard) }, watch_guard))).into_response()
 }
 
-async fn timeshift_info(State(a): State<App>, Path(id): Path<i64>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "window": a.hub.timeshift_window(), "available": a.hub.timeshift_available(id).await }))
+async fn timeshift_info(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<serde_json::Value>, ApiErr> {
+    a.db.channel(id).filter(|c| chan_ok(&u, c)).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".to_string()))?;
+    Ok(Json(serde_json::json!({ "window": a.hub.timeshift_window(), "available": a.hub.timeshift_available(id).await })))
 }
 
 // ---- Copias de seguridad ----
@@ -1174,8 +1273,8 @@ struct CatchQ {
     offset: Option<i64>,
 }
 
-async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
-    let Some(ch) = a.db.channel(id).filter(|c| c.enabled) else {
+async fn catchup(a: &App, u: &User, who: Who, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
+    let Some(ch) = a.db.channel(id).filter(|c| c.enabled && chan_ok(u, c)) else {
         return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
     };
     let Some(tpl) = ch.catchup_source.clone() else {
@@ -1192,22 +1291,26 @@ async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
     };
     let opts = stream::Opts { user_agent: a.db.account(ch.account_id).and_then(|x| x.user_agent), profile: ch.profile };
+    let watch_guard = match a.watch.enter(who, ch.id, &ch.name, if matches!(fmt, stream::Format::Ts) { "ts" } else { "mp4" }, "catchup", u.max_streams) {
+        Ok(g) => g,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+    };
     match stream::start_with(&url, ch.key.as_deref(), Stdio::piped(), fmt, &opts).await {
         Ok(mut run) => {
             let out = run.child.stdout.take().unwrap();
-            let body = Body::from_stream(KeepRun { inner: tokio_util::io::ReaderStream::new(out), _run: run, _g: Some(guard) });
+            let body = Body::from_stream(Tracked::new(KeepRun { inner: tokio_util::io::ReaderStream::new(out), _run: run, _g: Some(guard) }, watch_guard));
             ([(header::CONTENT_TYPE, if matches!(fmt, stream::Format::Ts) { "video/mp2t" } else { "video/mp4" })], body).into_response()
         }
         Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
     }
 }
 
-async fn catchup_ts(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
-    catchup(&a, id, q, stream::Format::Ts).await
+async fn catchup_ts(State(a): State<App>, Extension(u): Extension<User>, Extension(via): Extension<AuthVia>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
+    catchup(&a, &u, who_of(&u, via, peer, &h), id, q, stream::Format::Ts).await
 }
 
-async fn catchup_mp4(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
-    catchup(&a, id, q, stream::Format::Mp4).await
+async fn catchup_mp4(State(a): State<App>, Extension(u): Extension<User>, Extension(via): Extension<AuthVia>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
+    catchup(&a, &u, who_of(&u, via, peer, &h), id, q, stream::Format::Mp4).await
 }
 
 /// Mantiene vivo ffmpeg mientras el cliente lee; si se desconecta, se cierra todo.
@@ -1275,8 +1378,8 @@ async fn unmerge(State(a): State<App>, Extension(u): Extension<User>, Path(id): 
     Ok(Json(serde_json::json!({ "separados": a.db.unmerge(id) })))
 }
 
-async fn groups(State(a): State<App>) -> Json<Vec<jineterr::db::GroupInfo>> {
-    Json(a.db.groups())
+async fn groups(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<jineterr::db::GroupInfo>> {
+    Json(a.db.groups().into_iter().filter(|g| u.sees_group(&g.name)).collect())
 }
 
 #[derive(Deserialize)]
@@ -1383,8 +1486,56 @@ async fn do_update(State(a): State<App>, Extension(u): Extension<User>) -> Resul
     Ok(Json(serde_json::json!({ "version": l.version })))
 }
 
-async fn sessions(State(a): State<App>) -> Json<Vec<SessionInfo>> {
-    Json(a.hub.stats().await)
+/// Sesiones del hub más los catch-up en curso. Los administradores ven además quién mira cada una
+/// (usuario, IP, cliente, bytes y bitrate); el resto, solo los espectadores de los canales que puede ver.
+async fn sessions(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<serde_json::Value>> {
+    let watchers = a.watch.snapshot();
+    let mut out = Vec::new();
+    let infos: Vec<SessionInfo> = a.hub.stats().await;
+    for info in infos {
+        if !u.groups.is_empty() && !u.admin && !a.db.channel(info.channel).is_some_and(|c| chan_ok(&u, &c)) {
+            continue;
+        }
+        let mine: Vec<&WatcherInfo> = watchers.iter().filter(|w| w.kind != "catchup" && w.channel == info.channel && w.format == info.format).collect();
+        let mut v = serde_json::to_value(&info).unwrap();
+        let bps: u64 = if u.admin { mine.iter().map(|w| w.bitrate_bps).sum() } else { 0 };
+        v["bitrate_bps"] = serde_json::json!(bps);
+        v["watchers"] = if u.admin { serde_json::to_value(&mine).unwrap() } else { serde_json::json!([]) };
+        out.push(v);
+    }
+    if u.admin {
+        for w in watchers.iter().filter(|w| w.kind == "catchup") {
+            out.push(serde_json::json!({ "channel": w.channel, "format": w.format, "viewers": 1, "bytes": w.bytes, "started": w.since, "kind": "catch-up", "bitrate_bps": w.bitrate_bps, "watchers": [w] }));
+        }
+    }
+    Json(out)
+}
+
+#[derive(Deserialize)]
+struct HistQ {
+    limit: Option<i64>,
+    user: Option<String>,
+    channel: Option<String>,
+}
+
+/// Historial de visionado, lo más reciente primero (solo administradores).
+async fn history(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<HistQ>) -> Result<Json<Vec<jineterr::db::HistoryRow>>, ApiErr> {
+    admin(&u)?;
+    let db = a.db.clone();
+    let rows = tokio::task::spawn_blocking(move || db.history(q.limit.unwrap_or(100), q.user.as_deref(), q.channel.as_deref()))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(rows))
+}
+
+/// Canales y usuarios más vistos en los últimos 7 días (solo administradores).
+async fn history_top(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<jineterr::db::TopStats>, ApiErr> {
+    admin(&u)?;
+    let db = a.db.clone();
+    let top = tokio::task::spawn_blocking(move || db.history_top(now() - 7 * 86400))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(top))
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -1436,7 +1587,7 @@ async fn main() {
         }
     }
     let db = Arc::new(Db::open(&data.join("jineterr.db")).expect("no se pudo abrir la base de datos"));
-    let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default(), update: Default::default() };
+    let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default(), update: Default::default(), watch: Watchers::new(db.clone()) };
     app.hub.set_max(app.db.get_setting("max_streams").and_then(|v| v.parse().ok()).unwrap_or(0));
     tokio::spawn(auto_backup(app.clone()));
     let hdhr_port = arg(&args, "--hdhr-port");
@@ -1470,7 +1621,7 @@ async fn main() {
         .route("/api/me/token", post(regen_token))
         .route("/api/me/password", post(change_password))
         .route("/api/users", get(list_users).post(add_user))
-        .route("/api/users/{id}", axum::routing::delete(delete_user))
+        .route("/api/users/{id}", axum::routing::delete(delete_user).patch(patch_user))
         .route("/api/users/{id}/password", post(reset_password))
         .route("/api/channels", get(list))
         .route("/api/channels/{id}", patch(patch_channel))
@@ -1486,6 +1637,8 @@ async fn main() {
         .route("/api/accounts/{id}/text", post(resync_text).layer(axum::extract::DefaultBodyLimit::max(32 << 20)))
         .route("/api/channels/{id}/guide", get(guide))
         .route("/api/sessions", get(sessions))
+        .route("/api/history", get(history))
+        .route("/api/history/top", get(history_top))
         .route("/api/settings", get(get_settings).post(put_settings))
         .route("/api/update", get(get_update).post(do_update))
         .route("/api/hdhr", get(get_hdhr).post(put_hdhr))
@@ -1597,5 +1750,90 @@ mod proxy_tests {
         assert_eq!(base_url(&hm(&[("host", "a"), ("x-forwarded-proto", "https, http")])), "https://a");
         assert!(!is_https(&hm(&[("x-forwarded-proto", "http")])));
         assert_eq!(base_url(&HeaderMap::new()), "http://localhost");
+    }
+}
+
+#[cfg(test)]
+mod user_limit_tests {
+    use super::*;
+    use jineterr::hub::Hub;
+
+    fn app() -> (App, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let a = App {
+            db: db.clone(),
+            attempts: Default::default(),
+            hub: Arc::new(Hub::new(0, dir.path().join("ts"))),
+            rec: Recorder::new(dir.path().join("rec")),
+            data: dir.path().to_path_buf(),
+            hdhr_udp: Default::default(),
+            update: Default::default(),
+            watch: Watchers::new(db),
+        };
+        (a, dir)
+    }
+
+    fn user(admin: bool, groups: &[&str]) -> User {
+        User { id: 5, username: "u".into(), admin, hash: String::new(), api_token: String::new(), max_streams: 0, expires_at: None, groups: groups.iter().map(|g| g.to_string()).collect() }
+    }
+
+    #[test]
+    fn group_filter_in_lists_and_outputs() {
+        let (a, _d) = app();
+        let acc = a.db.add_account("A", None, 0);
+        a.db.sync_account(acc, &parse_m3u("#EXTM3U\n#EXTINF:-1 group-title=\"Cine\",Peli\nhttp://x/1\n#EXTINF:-1 group-title=\"Deportes\",Futbol\nhttp://x/2\n#EXTINF:-1,Suelto\nhttp://x/3\n"));
+        let names = |u: Option<&User>, g: Option<&str>| -> Vec<String> { visible(&a, u, &g.map(str::to_string)).into_iter().map(|c| c.name).collect() };
+        assert_eq!(names(None, None).len(), 3, "sin usuario (HDHomeRun sin cuenta) se ve todo");
+        assert_eq!(names(Some(&user(false, &[])), None).len(), 3);
+        assert_eq!(names(Some(&user(false, &["cine"])), None), ["Peli"]);
+        assert_eq!(names(Some(&user(false, &["Cine", ""])), None), ["Peli", "Suelto"]);
+        assert!(names(Some(&user(false, &["Cine"])), Some("Deportes")).is_empty(), "el filtro ?group= no amplía la lista permitida");
+        assert_eq!(names(Some(&user(true, &["Cine"])), None).len(), 3, "el administrador ve todo");
+        // el mismo criterio para el canal suelto (play, timeshift, catch-up, guía)
+        let futbol = a.db.channels().into_iter().find(|c| c.name == "Futbol").unwrap();
+        assert!(!chan_ok(&user(false, &["Cine"]), &futbol));
+        assert!(chan_ok(&user(false, &["DEPORTES"]), &futbol));
+    }
+
+    #[test]
+    fn recordings_follow_the_group_list() {
+        let (a, _d) = app();
+        let acc = a.db.add_account("A", None, 0);
+        a.db.sync_account(acc, &parse_m3u("#EXTM3U\n#EXTINF:-1 group-title=\"Cine\",Peli\nhttp://x/1\n#EXTINF:-1 group-title=\"Deportes\",Futbol\nhttp://x/2\n"));
+        let t = now();
+        let ch = a.db.channels();
+        let r = |c: &Chan| a.db.recording(a.db.add_recording(c, "x", t + 10, t + 100)).unwrap();
+        let (r_cine, r_dep) = (r(&ch[0]), r(&ch[1]));
+        let u = user(false, &["Cine"]);
+        assert!(rec_ok(&a, &u, &r_cine) && !rec_ok(&a, &u, &r_dep));
+        assert!(rec_ok(&a, &user(false, &[]), &r_dep) && rec_ok(&a, &user(true, &["Cine"]), &r_dep));
+    }
+
+    #[test]
+    fn patch_body_and_limit_validation() {
+        let p: UserPatch = serde_json::from_str(r#"{"max_streams":2}"#).unwrap();
+        assert_eq!((p.max_streams, p.expires_at, p.groups), (Some(2), None, None), "ausente = no se toca");
+        let p: UserPatch = serde_json::from_str(r#"{"expires_at":null,"groups":[]}"#).unwrap();
+        assert_eq!((p.expires_at, p.groups), (Some(None), Some(vec![])), "null = quitar la caducidad");
+        let p: UserPatch = serde_json::from_str(r#"{"expires_at":1234}"#).unwrap();
+        assert_eq!(p.expires_at, Some(Some(1234)));
+        assert!(check_limits(Some(-1), None).is_err() && check_limits(Some(1001), None).is_err());
+        let (m, g) = check_limits(Some(3), Some(vec![" Cine ".into(), "cine".into(), "Otro".into()])).unwrap();
+        assert_eq!((m, g), (Some(3), Some(vec!["Cine".to_string(), "Otro".to_string()])), "sin repetidos ni espacios");
+        assert!(check_limits(None, Some(vec!["x".repeat(201)])).is_err());
+    }
+
+    #[test]
+    fn expired_user_is_not_found_by_token() {
+        let (a, _d) = app();
+        let id = a.db.create_user("ana", "h", false, "tok-ana").unwrap();
+        a.db.create_session(&auth::token_hash("ses-ana"), id, 3600);
+        assert_eq!(lookup(&a, "tok-ana").map(|(u, v)| (u.username, v)), Some(("ana".to_string(), "token API")));
+        assert_eq!(lookup(&a, "ses-ana").map(|(_, v)| v), Some("sesión web"));
+        a.db.set_user_limits(id, None, Some(Some(now() - 1)), None);
+        assert!(lookup(&a, "tok-ana").is_none() && lookup(&a, "ses-ana").is_none(), "caducada: ni sesión ni token");
+        a.db.set_user_limits(id, None, Some(Some(now() + 3600)), None);
+        assert!(lookup(&a, "tok-ana").is_some(), "con la caducidad en el futuro vuelve a entrar");
     }
 }

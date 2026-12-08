@@ -12,3 +12,4 @@ pub mod hdhr;
 pub mod ssdp;
 pub mod cenc;
 pub mod update;
+pub mod stats;

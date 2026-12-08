@@ -182,8 +182,15 @@ Acceso: administrador
 Respuesta:
 
 ```json
-[ { "id": 1, "username": "juan", "admin": true }, { "id": 2, "username": "ana", "admin": false } ]
+[
+  { "id": 1, "username": "juan", "admin": true, "max_streams": 0, "expires_at": null, "groups": [] },
+  { "id": 2, "username": "ana", "admin": false, "max_streams": 2, "expires_at": 1798761599, "groups": ["Cine"] }
+]
 ```
+
+- `max_streams`: streams simultáneos permitidos al usuario (0 = sin límite). Cuentan los directos, el timeshift y el catch-up; al pasarse, la reproducción responde `503` con un texto que empieza por `límite`.
+- `expires_at`: segundos Unix a partir de los cuales la cuenta deja de valer (`null` = nunca). Una cuenta caducada no puede entrar y sus sesiones y tokens de API dejan de funcionar.
+- `groups`: grupos de canales que el usuario puede ver (vacío = todos). Se aplica a la lista de canales, la guía, `playlist.m3u`, `xmltv.xml`, HDHomeRun, `/stream`, `/play`, `/timeshift`, `/catchup` y las grabaciones; un canal fuera de la lista responde `404`. Los administradores lo ven todo.
 
 ### POST /api/users
 
@@ -198,6 +205,9 @@ Cuerpo (JSON):
 | `username` | string | sí | Mismas reglas que en `POST /api/setup`. |
 | `password` | string | sí | Mismas reglas que en `POST /api/setup`. |
 | `admin` | boolean | no | Por defecto `false`. |
+| `max_streams` | integer | no | 0 a 1000. Por defecto 0. |
+| `expires_at` | integer | no | Segundos Unix. Por defecto sin caducidad. |
+| `groups` | string[] | no | Grupos visibles. Por defecto todos. |
 
 Respuesta:
 
@@ -209,6 +219,28 @@ Errores:
 
 - `400`: usuario o contraseña no válidos.
 - `409`: `el usuario ya existe`.
+
+### PATCH /api/users/{id}
+
+Cambia los límites de un usuario. Cada campo es opcional: el que falta no se toca.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `max_streams` | integer | 0 a 1000 (0 = sin límite). |
+| `expires_at` | integer o `null` | Segundos Unix; `null` quita la caducidad. |
+| `groups` | string[] | Grupos visibles; `[]` = todos. |
+
+Respuesta: `204` sin cuerpo.
+
+Errores:
+
+- `400`: valores fuera de rango.
+- `404`: `usuario no encontrado`.
+- `409`: `no se puede caducar al último administrador activo` (caducidad en el pasado sobre el único administrador sin caducar).
 
 ### DELETE /api/users/{id}
 
@@ -1312,7 +1344,7 @@ Errores:
 
 ### GET /api/sessions
 
-Sesiones de emisión activas: una por canal y formato, con sus espectadores y contadores del origen. El endpoint no comprueba si el usuario es administrador.
+Sesiones de emisión activas: una por canal y formato, con sus espectadores y contadores del origen, más una entrada (`kind: "catch-up"`) por cada catch-up en curso. Los usuarios normales solo reciben los canales que pueden ver y sin la lista de espectadores; los administradores reciben además `bitrate_bps` y `watchers`.
 
 Acceso: usuario
 
@@ -1341,10 +1373,38 @@ Respuesta:
 ```
 
 - `format`: `ts` o `mp4`.
+- `bitrate_bps`: bits por segundo enviados a los espectadores en los últimos ~10 s (administradores).
+- `watchers` (administradores): quién mira, con `user` (para HDHomeRun sin cuenta, `HDHomeRun (abierto)`), `ip`, `client` (User-Agent, máx. 200 caracteres), `via` (`sesión web`, `token API` o `HDHomeRun abierto`), `kind` (`live`, `timeshift` o `catchup`), `since`, `bytes` y `bitrate_bps`. La IP es la del socket: detrás de un proxy inverso es la del proxy. Las grabaciones programadas cuentan en `viewers` pero no aparecen en `watchers`.
 - `segments`: segmentos descargados del origen. `seg_errors`: errores al descargarlos.
 - `refreshes`: refrescos de la lista MPD. `refresh_errors`: errores en esos refrescos.
 - `skipped`: segmentos perdidos. `max_gap_ms`: mayor espera entre segmentos, en milisegundos.
 - `max_fetch_ms`, `avg_fetch_ms`, `slow_fetches` y `decrypt_errors`: el código no los describe más allá de su nombre; significado exacto no determinado en el código.
+
+### GET /api/history
+
+Historial de visionado, lo más reciente primero. Se escribe cuando el espectador se desconecta (solo si recibió datos). Se borra lo de más de 30 días y se conservan como mucho 50 000 filas.
+
+Acceso: administrador
+
+Parámetros de consulta (todos opcionales): `limit` (1 a 1000, por defecto 100), `user` (nombre exacto, sin distinguir mayúsculas) y `channel` (un número = id del canal; si no, un trozo del nombre).
+
+Respuesta:
+
+```json
+[ { "id": 7, "user": "ana", "channel_id": 12, "channel": "La 1", "kind": "live", "ip": "192.168.1.20", "client": "VLC/3.0", "started_at": 1796640000, "ended_at": 1796643600, "bytes": 912345678 } ]
+```
+
+### GET /api/history/top
+
+Canales y usuarios más vistos en los últimos 7 días (hasta 10 de cada), por tiempo total de visionado.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "channels": [ { "name": "La 1", "sessions": 12, "seconds": 43200, "bytes": 9123456789 } ], "users": [ { "name": "ana", "sessions": 20, "seconds": 50000, "bytes": 12345678901 } ] }
+```
 
 ### Rutas no atendidas
 
@@ -1354,7 +1414,7 @@ Cualquier ruta que no exista responde `404` sin cuerpo. Con el HDHomeRun abierto
 
 ## Tabla de rutas
 
-Las 79 combinaciones de método y ruta del código: 72 en el puerto principal y 7 en el puerto de `--hdhr-port`.
+Las 82 combinaciones de método y ruta del código: 75 en el puerto principal y 7 en el puerto de `--hdhr-port`.
 
 | Método | Ruta | Acceso | Puerto |
 |---|---|---|---|
@@ -1368,6 +1428,7 @@ Las 79 combinaciones de método y ruta del código: 72 en el puerto principal y 
 | POST | `/api/me/password` | usuario | principal |
 | GET | `/api/users` | administrador | principal |
 | POST | `/api/users` | administrador | principal |
+| PATCH | `/api/users/{id}` | administrador | principal |
 | DELETE | `/api/users/{id}` | administrador | principal |
 | POST | `/api/users/{id}/password` | administrador | principal |
 | GET | `/api/channels` | usuario | principal |
@@ -1430,6 +1491,8 @@ Las 79 combinaciones de método y ruta del código: 72 en el puerto principal y 
 | GET | `/api/update` | administrador | principal |
 | POST | `/api/update` | administrador | principal |
 | GET | `/api/sessions` | usuario | principal |
+| GET | `/api/history` | administrador | principal |
+| GET | `/api/history/top` | administrador | principal |
 | GET | `/discover.json` | público (si HDHomeRun abierto) | --hdhr-port |
 | GET | `/lineup.json` | público (si HDHomeRun abierto) | --hdhr-port |
 | GET | `/lineup_status.json` | público (si HDHomeRun abierto) | --hdhr-port |

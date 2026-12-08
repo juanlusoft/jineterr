@@ -175,6 +175,7 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
 .item:first-of-type{border-top:0}
 .item .l{flex:1 1 200px;min-width:0}.item .l b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis}.item .l small{color:var(--mu);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tblw{overflow-x:auto}.tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th{text-align:left;color:var(--mu);font-weight:600;padding:6px 8px}.tbl td{padding:7px 8px;border-top:1px solid var(--line);vertical-align:top;word-break:break-word}
 .rec{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:13px 16px;margin-bottom:8px}
 .rec b{display:block}.rec small{color:var(--mu)}
 .rs{font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--s3);color:var(--mu);margin-left:8px;white-space:nowrap}
@@ -348,12 +349,16 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const S={me:null,chs:[],accs:[],epgs:[],nn:{},live:{},recs:[],groups:[],cfg:null,hd:null,view:'canales',sub:'cuenta',group:'',q:'',play:null,gFrom:0,gData:{},gGroup:'',rt:0,sessions:[]};
+S.hq={user:'',channel:''};
 const now=()=>Math.floor(Date.now()/1000);
 const fmtT=t=>new Date(t*1000).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
 const fmtD=t=>new Date(t*1000).toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'});
 const fmtDT=t=>fmtD(t)+' '+fmtT(t);
 const mmss=t=>{t=Math.max(0,Math.round(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
 const fmtB=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const fmtBr=b=>b>=1e6?(b/1e6).toFixed(1)+' Mb/s':b>0?Math.max(1,Math.round(b/1e3))+' kb/s':'0 kb/s';
+const fmtDur=t=>{t=Math.max(0,Math.round(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return h?`${h} h ${m} min`:m?`${m} min`:`${t} s`};
+const dateVal=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const hue=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h%360};
 const color=s=>`hsl(${hue(s)} 62% 46%)`;
 const initials=c=>c.number?String(c.number):(c.name.replace(/[^\p{L}\p{N} ]/gu,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'·');
@@ -494,7 +499,7 @@ function renderRecs(){
 }
 
 /* ---------------- ajustes ---------------- */
-const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
+const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
 const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
 const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
 async function renderAjustes(){
@@ -505,7 +510,25 @@ async function renderAjustes(){
   try{h=await SEC[S.sub]()}catch(e){h=`<div class="empty">No se pudo cargar: ${esc(e.message)}</div>`}
   if(rt===S.rt&&S.view==='ajustes')$('#sc').innerHTML=h;
 }
+const userTags=u=>{const t=[];if(u.max_streams)t.push(`<span class="tg c">máx. ${+u.max_streams} streams</span>`);if(u.expires_at){const ex=u.expires_at<=now();t.push(`<span class="tg ${ex?'w':'g'}">${ex?'caducada':'caduca'} ${esc(fmtD(u.expires_at))}</span>`)}if(u.groups&&u.groups.length)t.push(`<span class="tg g">${u.groups.length} grupo${u.groups.length>1?'s':''}</span>`);return t.length?' '+t.join(' '):''};
+function liveHtml(){
+  const ss=S.sessions||[];
+  if(!ss.length)return '<div class="empty">Nadie está viendo nada ahora mismo.</div>';
+  return ss.map(s=>{const c=chById(s.channel),ws=s.watchers||[],extra=Math.max(0,(s.viewers||0)-ws.length);
+    return `<div style="margin-top:14px"><b>${esc(c?c.name:'Canal '+s.channel)}</b> <span class="tg c">${esc(s.kind)}</span> <span class="tg g">${esc(s.format)}</span> <small style="color:var(--mu)">${+s.viewers} espectador${s.viewers==1?'':'es'} · ${fmtBr(s.bitrate_bps||0)} · ${fmtB(s.bytes)} desde ${esc(fmtT(s.started))}</small></div>
+    <div class="tblw"><table class="tbl"><tr><th>Usuario</th><th>IP</th><th>Cliente</th><th>Desde</th><th>Enviado</th><th>Bitrate</th></tr>${ws.map(w=>`<tr><td>${esc(w.user)}<br><small style="color:var(--mu)">${esc(w.via)}${w.kind==='timeshift'?' · timeshift':''}</small></td><td>${esc(w.ip)}</td><td>${esc(w.client||'—')}</td><td>${esc(fmtT(w.since))}</td><td>${fmtB(w.bytes)}</td><td>${fmtBr(w.bitrate_bps)}</td></tr>`).join('')}${extra?`<tr><td colspan="6"><small style="color:var(--mu)">+${extra} sin identificar (grabaciones u otros procesos internos)</small></td></tr>`:''}</table></div>`}).join('')}
+const topHtml=(t,l)=>`<b>${t}</b>`+(l.length?l.map(i=>`<div class="item"><div class="l"><b>${esc(i.name)}</b><small>${+i.sessions} visualización${i.sessions==1?'':'es'} · ${fmtB(i.bytes)}</small></div><div class="acts">${fmtDur(i.seconds)}</div></div>`).join(''):'<div class="empty" style="padding:14px">Sin datos todavía.</div>');
+const histHtml=rows=>rows.length?`<div class="tblw"><table class="tbl"><tr><th>Fin</th><th>Usuario</th><th>Canal</th><th>IP</th><th>Cliente</th><th>Duración</th><th>Datos</th></tr>${rows.map(r=>`<tr><td>${esc(fmtDT(r.ended_at))}</td><td>${esc(r.user)}</td><td>${esc(r.channel)}${r.kind==='live'?'':` <span class="tg g">${esc(r.kind)}</span>`}</td><td>${esc(r.ip)}</td><td>${esc(r.client||'—')}</td><td>${fmtDur(r.ended_at-r.started_at)}</td><td>${fmtB(r.bytes)}</td></tr>`).join('')}</table></div>`:'<div class="empty">Sin visualizaciones que mostrar.</div>';
+const histUrl=()=>{const p=new URLSearchParams({limit:'200'});if(S.hq.user)p.set('user',S.hq.user);if(S.hq.channel)p.set('channel',S.hq.channel);return '/api/history?'+p};
 const SEC={
+async estadisticas(){
+  const [,top,rows]=await Promise.all([loadLive(),jget('/api/history/top'),jget(histUrl())]);
+  return `<div class="card"><h3>${ic('gauge')}En directo</h3><p class="d">Quién está viendo cada canal ahora; se actualiza solo. La IP es la que ve el servidor: detrás de un proxy inverso será la del proxy.</p><div id="st-live">${liveHtml()}</div></div>
+  <div class="card"><h3>${ic('clock')}Lo más visto, últimos 7 días</h3><div class="two"><div>${topHtml('Canales',top.channels)}</div><div>${topHtml('Usuarios',top.users)}</div></div></div>
+  <div class="card"><h3>${ic('list')}Historial</h3><p class="d">Se conservan 30 días y hasta 50 000 visualizaciones.</p>
+  <div class="two"><div><label class="f">Usuario</label><input class="in" id="hq-u" value="${esc(S.hq.user)}"></div><div><label class="f">Canal (nombre o id)</label><input class="in" id="hq-c" value="${esc(S.hq.channel)}"></div></div>
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="histq">Filtrar</button></div>
+  <div id="st-hist">${histHtml(rows)}</div></div>`},
 async cuenta(){
   const t=S.me.api_token,o=location.origin;
   return `<div class="card"><h3>${ic('users')}Mi cuenta</h3><p class="d">Sesión iniciada como <b>${esc(S.me.username)}</b> (${S.me.admin?'administrador':'usuario'}).</p>
@@ -558,7 +581,7 @@ async plex(){
 async usuarios(){
   const us=await jget('/api/users');
   return `<div class="card"><h3>${ic('users')}Usuarios</h3><p class="d">Los usuarios normales ven y reproducen; solo los administradores editan.</p>
-  ${us.map(u=>`<div class="item"><div class="l"><b>${esc(u.username)}${u.admin?' <span class="tg v">admin</span>':''}</b></div><div class="acts"><button class="btn sm" data-act="userpw" data-id="${u.id}" data-n="${esc(u.username)}">${ic('key')}Contraseña</button>${u.id==S.me.id?'':`<button class="btn sm bad" data-act="userdel" data-id="${u.id}" data-n="${esc(u.username)}">${ic('trash')}</button>`}</div></div>`).join('')}</div>
+  ${us.map(u=>`<div class="item"><div class="l"><b>${esc(u.username)}${u.admin?' <span class="tg v">admin</span>':''}${userTags(u)}</b></div><div class="acts"><button class="btn sm" data-act="userlim" data-id="${u.id}" data-n="${esc(u.username)}">${ic('gauge')}Límites</button><button class="btn sm" data-act="userpw" data-id="${u.id}" data-n="${esc(u.username)}">${ic('key')}Contraseña</button>${u.id==S.me.id?'':`<button class="btn sm bad" data-act="userdel" data-id="${u.id}" data-n="${esc(u.username)}">${ic('trash')}</button>`}</div></div>`).join('')}</div>
   <div class="card"><h3>${ic('plus')}Nuevo usuario</h3>
   <div class="two"><div><label class="f">Usuario</label><input class="in" id="nu" autocomplete="off"></div><div><label class="f">Contraseña (mín. 6)</label><input class="in" id="np" type="password" autocomplete="new-password"></div></div>
   <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="na"> Administrador</label>
@@ -697,6 +720,18 @@ hdregen:safe(async()=>{if(await ask('¿Regenerar el token de streams?',{sub:'Ten
 useradd:safe(async()=>{await jpost('/api/users',{username:$('#nu').value,password:$('#np').value,admin:$('#na').checked});toast('Usuario creado','ok');renderAjustes()}),
 userdel:safe(async(d)=>{if(await ask(`¿Borrar al usuario «${d.n}»?`,{ok:'Borrar',bad:true})){await jpost(`/api/users/${d.id}`,undefined,'DELETE');renderAjustes()}}),
 userpw:(d)=>modal(`<h3>Contraseña de ${esc(d.n)}</h3><label class="f">Nueva contraseña (mín. 6)</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">Guardar</button></div>`),
+userlim:safe(async(d)=>{
+  const [us]=await Promise.all([jget('/api/users'),loadGroups()]);const u=us.find(x=>x.id==d.id);if(!u)return;
+  const sel=new Set((u.groups||[]).map(g=>g.toLowerCase()));
+  modal(`<h3>Límites de ${esc(u.username)}</h3><div class="sub3">Solo afectan a esta cuenta.</div>
+  <div class="two"><div><label class="f">Streams simultáneos (0 = sin límite)</label><input class="in" id="ul-m" type="number" min="0" max="1000" value="${+u.max_streams||0}"></div><div><label class="f">Caduca el (vacío = nunca)</label><input class="in" id="ul-e" type="date" value="${u.expires_at?dateVal(u.expires_at):''}"></div></div>
+  <label class="f">Grupos visibles (ninguno marcado = todos)</label>
+  <div style="max-height:220px;overflow:auto">${S.groups.map(g=>`<label class="f" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" class="ug" value="${esc(g.name)}" ${sel.has(g.name.toLowerCase())?'checked':''}> ${esc(g.name||'Sin grupo')}</label>`).join('')}</div>
+  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userlimsave" data-id="${u.id}">Guardar</button></div>`,true)}),
+userlimsave:safe(async(d)=>{const e=$('#ul-e').value;
+  await jpost(`/api/users/${d.id}`,{max_streams:parseInt($('#ul-m').value)||0,expires_at:e?Math.floor(new Date(e+'T23:59:59').getTime()/1000):null,groups:$$('.ug:checked').map(x=>x.value)},'PATCH');
+  mclose();toast('Guardado','ok');renderAjustes()}),
+histq:safe(async()=>{S.hq={user:$('#hq-u').value.trim(),channel:$('#hq-c').value.trim()};$('#st-hist').innerHTML=histHtml(await jget(histUrl()))}),
 userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast('Contraseña cambiada','ok')}),
 limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast('Guardado','ok');renderAjustes();renderStatus()}),
 dpset:safe(async(d)=>{await jpost('/api/settings',{direct_play:d.on==='1'});await loadCfg();toast('Guardado','ok');renderAjustes()}),
@@ -724,7 +759,7 @@ document.addEventListener('keydown',e=>{
 
 /* ---------------- refrescos periódicos ---------------- */
 function startTimers(){
-  setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();if(S.view==='ajustes'&&S.sub==='estadisticas'){const e=$('#st-live');if(e)e.innerHTML=liveHtml()}if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecs();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{await loadNow();if(S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||''))renderList();if(S.view==='guia')renderGuia()}catch{}},60000);
 }

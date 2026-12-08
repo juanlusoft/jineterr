@@ -164,7 +164,13 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
                admin INTEGER NOT NULL DEFAULT 0, api_token TEXT NOT NULL UNIQUE);
              CREATE TABLE IF NOT EXISTS sessions(
                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-               expires INTEGER NOT NULL);",
+               expires INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS watch_history(
+               id INTEGER PRIMARY KEY, username TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 0,
+               channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'live',
+               ip TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '',
+               started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0);
+             CREATE INDEX IF NOT EXISTS wh_end ON watch_history(ended_at);",
     )?;
     for (col, ty) in [("max_streams", "INTEGER NOT NULL DEFAULT 0"), ("user_agent", "TEXT")] {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
@@ -176,6 +182,13 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
         if !has {
             c.execute(&format!("ALTER TABLE channels ADD COLUMN {col} {ty}"), [])?;
+        }
+    }
+    // Límites por usuario: streams simultáneos (0 = sin límite), caducidad (NULL = nunca) y grupos visibles (NULL = todos).
+    for (col, ty) in [("max_streams", "INTEGER NOT NULL DEFAULT 0"), ("expires_at", "INTEGER"), ("visible_groups", "TEXT")] {
+        let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            c.execute(&format!("ALTER TABLE users ADD COLUMN {col} {ty}"), [])?;
         }
     }
     Ok(())
@@ -360,12 +373,50 @@ pub struct User {
     pub hash: String,
     #[serde(skip)]
     pub api_token: String,
+    /// Streams simultáneos permitidos (0 = sin límite).
+    pub max_streams: i64,
+    /// Instante (segundos Unix) a partir del cual la cuenta deja de valer; `None` = nunca.
+    pub expires_at: Option<i64>,
+    /// Grupos de canales visibles; vacío = todos. Los administradores lo ven todo.
+    pub groups: Vec<String>,
+}
+
+impl User {
+    /// ¿La cuenta ya caducó en el instante `at`?
+    pub fn expired(&self, at: i64) -> bool {
+        self.expires_at.is_some_and(|t| t <= at)
+    }
+    /// ¿Puede ver los canales de este grupo? (sin distinguir mayúsculas, como el filtro `?group=` de las listas)
+    pub fn sees_group(&self, group: &str) -> bool {
+        self.admin || self.groups.is_empty() || {
+            let g = group.to_lowercase();
+            self.groups.iter().any(|x| x.to_lowercase() == g)
+        }
+    }
+}
+
+/// Lista de grupos tal y como se guarda: JSON, o `NULL` si no hay restricción.
+fn groups_to_db(g: &[String]) -> Option<String> {
+    (!g.is_empty()).then(|| serde_json::to_string(g).unwrap())
+}
+
+fn groups_from_db(t: Option<String>) -> Vec<String> {
+    t.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 fn urow(r: &rusqlite::Row) -> rusqlite::Result<User> {
-    Ok(User { id: r.get(0)?, username: r.get(1)?, hash: r.get(2)?, admin: r.get::<_, i64>(3)? != 0, api_token: r.get(4)? })
+    Ok(User {
+        id: r.get(0)?,
+        username: r.get(1)?,
+        hash: r.get(2)?,
+        admin: r.get::<_, i64>(3)? != 0,
+        api_token: r.get(4)?,
+        max_streams: r.get(5)?,
+        expires_at: r.get(6)?,
+        groups: groups_from_db(r.get(7)?),
+    })
 }
-const UCOLS: &str = "id,username,hash,admin,api_token";
+const UCOLS: &str = "id,username,hash,admin,api_token,max_streams,expires_at,visible_groups";
 
 impl Db {
     pub fn user_count(&self) -> i64 {
@@ -415,7 +466,7 @@ impl Db {
     pub fn session_user(&self, token_hash: &str) -> Option<User> {
         let c = self.conn();
         c.query_row(
-            &format!("SELECT u.id,u.username,u.hash,u.admin,u.api_token FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?"),
+            &format!("SELECT u.id,u.username,u.hash,u.admin,u.api_token,u.max_streams,u.expires_at,u.visible_groups FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?"),
             params![token_hash, now()],
             urow,
         )
@@ -424,6 +475,26 @@ impl Db {
     }
     pub fn delete_session(&self, token_hash: &str) {
         self.conn().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash]).unwrap();
+    }
+    /// Cambia los límites de un usuario; cada campo `None` se deja como estaba (`Some(None)` quita la caducidad).
+    pub fn set_user_limits(&self, id: i64, max_streams: Option<i64>, expires_at: Option<Option<i64>>, groups: Option<&[String]>) -> bool {
+        let c = self.conn();
+        if let Some(m) = max_streams {
+            c.execute("UPDATE users SET max_streams=? WHERE id=?", params![m.max(0), id]).unwrap();
+        }
+        if let Some(e) = expires_at {
+            c.execute("UPDATE users SET expires_at=? WHERE id=?", params![e, id]).unwrap();
+        }
+        if let Some(g) = groups {
+            c.execute("UPDATE users SET visible_groups=? WHERE id=?", params![groups_to_db(g), id]).unwrap();
+        }
+        c.query_row("SELECT 1 FROM users WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_some()
+    }
+    /// Administradores sin caducar en `at`, sin contar al indicado: si es 0, ese es el último que puede entrar.
+    pub fn active_admins_except(&self, id: i64, at: i64) -> i64 {
+        self.conn()
+            .query_row("SELECT COUNT(*) FROM users WHERE admin=1 AND id<>? AND (expires_at IS NULL OR expires_at>?)", params![id, at], |r| r.get(0))
+            .unwrap()
     }
 }
 
@@ -883,6 +954,120 @@ impl Db {
     }
 }
 
+/// Historial de visionado: se borra lo de más de 30 días y se conservan como mucho 50 000 filas.
+pub const HISTORY_DAYS: i64 = 30;
+pub const HISTORY_MAX_ROWS: i64 = 50_000;
+
+/// Una visualización terminada, para guardarla.
+#[derive(Debug, Clone)]
+pub struct NewHistory {
+    pub username: String,
+    pub user_id: i64,
+    pub channel_id: i64,
+    pub channel_name: String,
+    pub kind: String,
+    pub ip: String,
+    pub client: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HistoryRow {
+    pub id: i64,
+    pub user: String,
+    pub channel_id: i64,
+    pub channel: String,
+    pub kind: String,
+    pub ip: String,
+    pub client: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TopItem {
+    pub name: String,
+    pub sessions: i64,
+    pub seconds: i64,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct TopStats {
+    pub channels: Vec<TopItem>,
+    pub users: Vec<TopItem>,
+}
+
+/// Escapa `%`, `_` y `\` para usar el texto en un `LIKE ... ESCAPE '\'`.
+fn like_escape(t: &str) -> String {
+    t.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+impl Db {
+    /// Guarda una visualización y poda: fuera lo anterior a 30 días y lo que exceda las 50 000 filas.
+    pub fn add_history(&self, h: &NewHistory) {
+        self.add_history_with(h, now(), HISTORY_DAYS * 86400, HISTORY_MAX_ROWS);
+    }
+
+    pub fn add_history_with(&self, h: &NewHistory, at: i64, max_age: i64, max_rows: i64) {
+        let c = self.conn();
+        if c.execute(
+            "INSERT INTO watch_history(username,user_id,channel_id,channel_name,kind,ip,client,started_at,ended_at,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            params![h.username, h.user_id, h.channel_id, h.channel_name, h.kind, h.ip, h.client, h.started_at, h.ended_at, h.bytes],
+        )
+        .is_err()
+        {
+            return;
+        }
+        let id = c.last_insert_rowid();
+        let _ = c.execute("DELETE FROM watch_history WHERE ended_at<?", [at - max_age]);
+        // Los ids crecen con cada inserción: lo que quede por debajo de `id - tope` sobra.
+        let _ = c.execute("DELETE FROM watch_history WHERE id<=?", [id - max_rows]);
+    }
+
+    /// Últimas visualizaciones (más recientes primero); `user` exacto (sin distinguir mayúsculas) y `channel` por id o por trozo del nombre.
+    pub fn history(&self, limit: i64, user: Option<&str>, channel: Option<&str>) -> Vec<HistoryRow> {
+        let c = self.conn();
+        let chan = channel.map(str::trim).filter(|t| !t.is_empty());
+        let chan_id: Option<i64> = chan.and_then(|t| t.parse().ok());
+        let chan_like: Option<String> = chan.map(|t| format!("%{}%", like_escape(t)));
+        let mut st = c
+            .prepare(
+                "SELECT id,username,channel_id,channel_name,kind,ip,client,started_at,ended_at,bytes FROM watch_history
+                 WHERE (?1 IS NULL OR username=?1 COLLATE NOCASE)
+                   AND (?2 IS NULL OR (?3 IS NOT NULL AND channel_id=?3) OR (?3 IS NULL AND channel_name LIKE ?2 ESCAPE '\\'))
+                 ORDER BY ended_at DESC,id DESC LIMIT ?4",
+            )
+            .unwrap();
+        st.query_map(params![user.filter(|u| !u.is_empty()), chan_like, chan_id, limit.clamp(1, 1000)], |r| {
+            Ok(HistoryRow { id: r.get(0)?, user: r.get(1)?, channel_id: r.get(2)?, channel: r.get(3)?, kind: r.get(4)?, ip: r.get(5)?, client: r.get(6)?, started_at: r.get(7)?, ended_at: r.get(8)?, bytes: r.get(9)? })
+        })
+        .unwrap()
+        .flatten()
+        .collect()
+    }
+
+    /// Canales y usuarios más vistos desde `since`, por tiempo total de visionado.
+    pub fn history_top(&self, since: i64) -> TopStats {
+        let c = self.conn();
+        let q = |sql: &str| -> Vec<TopItem> {
+            let mut st = c.prepare(sql).unwrap();
+            st.query_map([since], |r| Ok(TopItem { name: r.get(0)?, sessions: r.get(1)?, seconds: r.get(2)?, bytes: r.get(3)? })).unwrap().flatten().collect()
+        };
+        TopStats {
+            channels: q("SELECT MAX(channel_name),COUNT(*),SUM(MAX(ended_at-started_at,0)),SUM(bytes) FROM watch_history WHERE ended_at>=?1 GROUP BY channel_id ORDER BY 3 DESC,2 DESC LIMIT 10"),
+            users: q("SELECT username,COUNT(*),SUM(MAX(ended_at-started_at,0)),SUM(bytes) FROM watch_history WHERE ended_at>=?1 GROUP BY username ORDER BY 3 DESC,2 DESC LIMIT 10"),
+        }
+    }
+
+    pub fn history_count(&self) -> i64 {
+        self.conn().query_row("SELECT COUNT(*) FROM watch_history", [], |r| r.get(0)).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1177,5 +1362,148 @@ mod restore_tests {
         assert_eq!(db.user_count(), 0);
         db.set_setting("k", "v");
         assert_eq!(db.get_setting("k").as_deref(), Some("v"));
+    }
+}
+
+#[cfg(test)]
+mod user_tests {
+    use super::*;
+
+    fn user(admin: bool, groups: &[&str]) -> User {
+        User { id: 1, username: "u".into(), admin, hash: String::new(), api_token: String::new(), max_streams: 0, expires_at: None, groups: groups.iter().map(|g| g.to_string()).collect() }
+    }
+
+    #[test]
+    fn expiry_check() {
+        let mut u = user(false, &[]);
+        assert!(!u.expired(1000), "sin caducidad nunca caduca");
+        u.expires_at = Some(1000);
+        assert!(!u.expired(999));
+        assert!(u.expired(1000), "caduca justo en el instante indicado");
+        assert!(u.expired(5000));
+    }
+
+    #[test]
+    fn group_filter() {
+        assert!(user(false, &[]).sees_group("Cine"), "sin lista ve todo");
+        let u = user(false, &["Cine", ""]);
+        assert!(u.sees_group("cine") && u.sees_group("CINE"), "sin distinguir mayúsculas");
+        assert!(u.sees_group(""), "«sin grupo» también se puede permitir");
+        assert!(!u.sees_group("Deportes"));
+        assert!(user(true, &["Cine"]).sees_group("Deportes"), "el administrador lo ve todo");
+    }
+
+    #[test]
+    fn user_limits_roundtrip() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let id = db.create_user("ana", "h", false, "t1").unwrap();
+        let u = db.user_by_id(id).unwrap();
+        assert_eq!((u.max_streams, u.expires_at, u.groups.len()), (0, None, 0));
+        let g = vec!["Cine".to_string(), "Noticias".to_string()];
+        assert!(db.set_user_limits(id, Some(2), Some(Some(5000)), Some(&g)));
+        let u = db.user_by_api_token("t1").unwrap();
+        assert_eq!((u.max_streams, u.expires_at, u.groups.clone()), (2, Some(5000), g.clone()));
+        // un campo ausente no toca los demás; `Some(None)` quita la caducidad; lista vacía = todos
+        assert!(db.set_user_limits(id, None, Some(None), Some(&[])));
+        let u = db.user_by_id(id).unwrap();
+        assert_eq!((u.max_streams, u.expires_at, u.groups.len()), (2, None, 0));
+        assert!(!db.set_user_limits(999, Some(1), None, None), "usuario inexistente");
+        // la sesión devuelve los mismos campos
+        db.set_user_limits(id, None, Some(Some(7)), Some(&g));
+        db.create_session("h1", id, 3600);
+        let s = db.session_user("h1").unwrap();
+        assert_eq!((s.expires_at, s.groups), (Some(7), g));
+    }
+
+    #[test]
+    fn last_active_admin() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.create_user("a", "h", true, "ta").unwrap();
+        let b = db.create_user("b", "h", true, "tb").unwrap();
+        let _u = db.create_user("u", "h", false, "tu").unwrap();
+        assert_eq!(db.active_admins_except(a, 100), 1);
+        db.set_user_limits(b, None, Some(Some(50)), None);
+        assert_eq!(db.active_admins_except(a, 100), 0, "b ya caducó: a es el último");
+        assert_eq!(db.active_admins_except(a, 10), 1, "antes de su caducidad b cuenta");
+    }
+
+    fn row(user: &str, ch: i64, name: &str, start: i64, end: i64, bytes: i64) -> NewHistory {
+        NewHistory { username: user.into(), user_id: 1, channel_id: ch, channel_name: name.into(), kind: "live".into(), ip: "10.0.0.1".into(), client: "VLC".into(), started_at: start, ended_at: end, bytes }
+    }
+
+    #[test]
+    fn history_pruning() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let day = 86400;
+        let t = 100 * day;
+        // por edad: lo que terminó hace más de 30 días se va al insertar
+        db.add_history_with(&row("a", 1, "Viejo", t - 40 * day, t - 40 * day + 60, 10), t - 40 * day, 30 * day, 1000);
+        db.add_history_with(&row("a", 1, "Reciente", t - 10, t, 10), t, 30 * day, 1000);
+        assert_eq!(db.history(10, None, None).iter().map(|h| h.channel.as_str()).collect::<Vec<_>>(), ["Reciente"]);
+        // por número: nunca más de 5 filas
+        for i in 0..12 {
+            db.add_history_with(&row("a", 2, &format!("c{i}"), t, t + i, 1), t + i, 30 * day, 5);
+        }
+        assert_eq!(db.history_count(), 5);
+        let names: Vec<String> = db.history(10, None, None).into_iter().map(|h| h.channel).collect();
+        assert_eq!(names, ["c11", "c10", "c9", "c8", "c7"], "se conservan las más recientes");
+        // los topes por defecto son los del enunciado
+        assert_eq!((HISTORY_DAYS, HISTORY_MAX_ROWS), (30, 50_000));
+    }
+
+    #[test]
+    fn history_filters_and_top() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let t = now();
+        db.add_history(&row("ana", 1, "La 1", t - 600, t - 300, 1000));
+        db.add_history(&row("ana", 2, "100%_Cine", t - 300, t - 200, 500));
+        db.add_history(&row("Luis", 1, "La 1", t - 200, t - 100, 2000));
+        db.add_history(&row("Luis", 1, "La 1", t - 5 * 86400 - 200, t - 5 * 86400, 7));
+        assert_eq!(db.history(100, Some("ANA"), None).len(), 2, "usuario sin distinguir mayúsculas");
+        assert_eq!(db.history(100, None, Some("1")).len(), 3, "un número es el id del canal");
+        assert_eq!(db.history(100, None, Some("la ")).len(), 3, "por trozo de nombre");
+        assert_eq!(db.history(100, None, Some("%")).len(), 1, "los comodines del LIKE no se interpretan");
+        assert_eq!(db.history(100, Some("Luis"), Some("Cine")).len(), 0);
+        assert_eq!(db.history(1, None, None).len(), 1);
+        let top = db.history_top(t - 7 * 86400);
+        assert_eq!(top.channels[0], TopItem { name: "La 1".into(), sessions: 3, seconds: 300 + 100 + 200, bytes: 3007 });
+        assert_eq!(top.users.len(), 2);
+        assert_eq!(top.users[0], TopItem { name: "ana".into(), sessions: 2, seconds: 400, bytes: 1500 });
+        assert!(db.history_top(t + 1).channels.is_empty(), "nada tan reciente");
+    }
+
+    /// Una copia de una versión anterior (sin las columnas de límites ni el historial) se actualiza al restaurarla.
+    #[test]
+    fn migration_on_old_users_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("jineterr-20260101000000.db");
+        {
+            let c = Connection::open(&old).unwrap();
+            c.execute_batch(
+                "CREATE TABLE accounts(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT,
+                   refresh_hours INTEGER NOT NULL DEFAULT 0, last_refresh INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE channels(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, src_name TEXT NOT NULL,
+                   name TEXT NOT NULL, grp TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', tvg_id TEXT NOT NULL DEFAULT '',
+                   url TEXT NOT NULL, key TEXT, number INTEGER, enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0,
+                   edited_name INTEGER NOT NULL DEFAULT 0, edited_grp INTEGER NOT NULL DEFAULT 0, edited_logo INTEGER NOT NULL DEFAULT 0,
+                   UNIQUE(account_id, src_name, url));
+                 CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
+                   admin INTEGER NOT NULL DEFAULT 0, api_token TEXT NOT NULL UNIQUE);
+                 CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+                 INSERT INTO users(username,hash,admin,api_token) VALUES('viejo','h',1,'tok');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.restore_from(&old).unwrap();
+        let u = db.user_by_name("viejo").unwrap();
+        assert_eq!((u.admin, u.max_streams, u.expires_at, u.groups.len()), (true, 0, None, 0));
+        assert!(db.set_user_limits(u.id, Some(3), None, None));
+        assert_eq!(db.user_by_id(u.id).unwrap().max_streams, 3);
+        assert_eq!(db.history_count(), 0);
+        db.add_history(&row("viejo", 1, "x", now() - 5, now(), 3));
+        assert_eq!(db.history_count(), 1);
+        // volver a migrar una base ya migrada no falla ni duplica columnas
+        migrate(&db.conn()).unwrap();
     }
 }
