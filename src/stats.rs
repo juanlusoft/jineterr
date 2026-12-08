@@ -68,8 +68,26 @@ pub fn rate_bps(samples: &VecDeque<(i64, u64)>, at: i64, total: u64) -> u64 {
 }
 
 impl Rec {
+    /// Avisa a los webhooks (`stream.start` con el primer dato, `stream.stop` al soltarse con bytes y segundos).
+    fn event(&self, name: &str, stop: Option<(u64, i64)>) {
+        let i = crate::webhooks::StreamInfo {
+            user: &self.who.user,
+            user_id: self.who.user_id,
+            channel: self.channel,
+            channel_name: &self.channel_name,
+            ip: &self.who.ip,
+            client: &self.who.client,
+            kind: self.kind,
+            format: self.fmt,
+        };
+        crate::webhooks::emit(name, crate::webhooks::stream_data(&i, stop));
+    }
+
     fn add(&self, n: usize) {
         let before = self.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        if before == 0 && n > 0 {
+            self.event("stream.start", None);
+        }
         let t = now();
         // Una muestra por segundo como mucho: no se toma el cerrojo en cada trozo.
         if self.last_sample.swap(t, Ordering::Relaxed) != t {
@@ -194,6 +212,7 @@ impl Drop for WatchGuard {
             return;
         }
         let r = &self.rec;
+        r.event("stream.stop", Some((bytes, now() - r.started)));
         self.reg.db.add_history(&NewHistory {
             username: r.who.user.clone(),
             user_id: r.who.user_id,

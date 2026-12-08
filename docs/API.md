@@ -1662,3 +1662,93 @@ Catch-up en la forma Xtream: `{minutos}` de duración (1–360) desde `{inicio}`
 ```
 
 Usuario y contraseña se codifican en porcentaje (cualquier carácter vale). Si el `player_api.php` del proveedor responde, se devuelven sus `max_connections` (si son más de 0, con tope de 1000), `status` y `exp_date`; si responde `auth: 0`, `400` con el motivo; si no responde, `reachable` es `false` y el resto `null`, pero las direcciones valen igual. No se crea nada: la interfaz usa `m3u_url` como URL de una cuenta normal (`POST /api/accounts`, con `max_streams` relleno con `max_connections` si no se indica otro) y, si se pide, `xmltv_url` como fuente de guía (`POST /api/epg/sources`). Así el refresco, las reglas y los límites de la cuenta funcionan como siempre.
+
+---
+
+## Webhooks (H10b)
+
+Jineterr avisa de eventos a servicios externos (Home Assistant, ntfy, n8n…) con una petición `POST` JSON. Sustituyen a un sistema de plugins. Todas las rutas son solo para administradores: las URL de los webhooks pueden llevar un token.
+
+| Método | Ruta | Significado |
+|---|---|---|
+| GET | `/api/webhooks` | `{ "webhooks": [...], "events": [nombres de evento], "dropped": 0 }`. Nunca devuelve el secreto: solo `has_secret`. `dropped` cuenta los eventos descartados por cola llena desde el arranque. |
+| POST | `/api/webhooks` | Crea uno. Cuerpo: `name` (hasta 100 caracteres), `url`, `events` (lista; `"*"` = todos), `secret` (opcional) y `enabled` (por defecto `true`). Respuesta: `{ "id": 1 }`. `400` si algo no es válido; `409` si ya hay 20. |
+| PUT | `/api/webhooks/{id}` | Cambia solo los campos enviados. `secret` ausente conserva el actual; `""` lo quita. `204`, o `404`. |
+| DELETE | `/api/webhooks/{id}` | Lo borra. `204`, o `404`. |
+| POST | `/api/webhooks/{id}/test` | Envía un evento `test` (un solo intento, aunque el webhook esté desactivado o no incluya `test` entre sus eventos) y responde `{ "ok": true, "status": 200, "error": null }`. |
+
+Cada webhook de la lista: `id`, `name`, `url`, `has_secret`, `events`, `enabled` y el resultado de la última entrega: `last_status` (código HTTP, o `null` si no hubo respuesta), `last_error` (texto sin URL, o `null`) y `last_at`.
+
+La URL debe ser `http://` o `https://`, de hasta 2048 caracteres y sin espacios. Se admiten direcciones privadas (`192.168.x.x`, `localhost`…): el uso principal es avisar a un servicio de la red local. Como solo la configura un administrador, no se filtran destinos.
+
+### Eventos
+
+| Evento | Cuándo | Campos de `data` |
+|---|---|---|
+| `stream.start` | Un espectador recibe su primer dato (en directo, timeshift o catch-up). | `user`, `user_id`, `channel` (`id`, `name`), `ip`, `client`, `kind` (`live`, `timeshift`, `catchup`), `format` (`ts`, `mp4`) |
+| `stream.stop` | Un espectador se desconecta (tras haber recibido datos). | Los de `stream.start` más `bytes` enviados y `seconds` de visionado |
+| `recording.start` | Una grabación programada empieza. | `id`, `channel`, `title`, `status` |
+| `recording.done` | Termina (`status`: `done` o `stopped` si se paró a mano). | Lo anterior más `size` |
+| `recording.failed` | Falla, o la corta el apagado del servidor. | Lo anterior más `size` y `error` |
+| `account.refresh.ok` / `account.refresh.failed` | Se refresca una lista M3U (a mano o automático). | `id`, `name`, y `result` (`added`, `updated`, `removed`) o `error` |
+| `epg.refresh.ok` / `epg.refresh.failed` | Se refresca una guía (a mano o automático). | `id`, `name`, y `result` (`programmes`) o `error` |
+| `source.failover` | El hub aparta una fuente que ha fallado (la primera vez; no se repite mientras siga apartada). | `channel` (`id`), `source_host` (solo el host y puerto de la fuente) |
+| `update.available` | Se detecta una versión nueva (una vez por versión). Se comprueba al abrir Ajustes y, si algún webhook lo pide, una vez al día. | `current`, `latest`, `release_page` |
+| `user.login.failed` | Un inicio de sesión fallido, como mucho uno por IP y minuto. | `ip`, `user` (solo si la cuenta existe; si no, `null`) |
+
+Los payloads solo llevan nombres e ids. Nunca incluyen URL de origen, contraseñas, tokens, secretos ni claves ClearKey; los textos de error se limpian de cualquier URL.
+
+### Petición
+
+```
+POST <url del webhook>
+Content-Type: application/json
+X-Jineterr-Event: recording.done
+X-Jineterr-Signature: sha256=3a1f…        (solo si el webhook tiene secreto)
+
+{"event":"recording.done","time":1767866400,"data":{"id":12,"channel":{"id":7,"name":"La 1 HD"},"title":"Informativo","status":"done","size":734003200}}
+```
+
+`time` son segundos Unix (UTC). Ejemplo de `stream.stop`:
+
+```json
+{
+  "event": "stream.stop",
+  "time": 1767866460,
+  "data": {
+    "user": "ana", "user_id": 3,
+    "channel": { "id": 7, "name": "La 1 HD" },
+    "ip": "192.168.1.30", "client": "VLC/3.0.20 LibVLC/3.0.20",
+    "kind": "live", "format": "ts",
+    "bytes": 53687091, "seconds": 120
+  }
+}
+```
+
+### Firma
+
+Con secreto, `X-Jineterr-Signature` vale `sha256=` seguido del HMAC-SHA256 del cuerpo (los bytes tal cual llegan), con el secreto como clave, en hexadecimal minúscula. Para verificarla, calcula el HMAC sobre el cuerpo en bruto (antes de interpretar el JSON) y compara en tiempo constante:
+
+```python
+import hashlib, hmac
+esperada = "sha256=" + hmac.new(secreto.encode(), cuerpo_bruto, hashlib.sha256).hexdigest()
+valida = hmac.compare_digest(esperada, cabecera_firma)
+```
+
+El secreto se guarda en claro en la base de datos (hace falta para firmar), así que también va en las copias de seguridad.
+
+### Entrega
+
+- Los eventos pasan por una cola de 256 y un único trabajador; nunca frenan un stream ni una petición. Con la cola llena el evento se descarta y se cuenta (`dropped`).
+- Cada entrega espera como máximo 5 s, no sigue redirecciones (un `3xx` es un fallo) y no lee el cuerpo de la respuesta. Un `2xx` es correcto.
+- Se reintenta hasta 3 veces, con esperas de 1 s y 3 s, solo ante errores de red, `5xx`, `408` y `429`. El resultado de la última entrega queda en la fila del webhook.
+- Los webhooks suscritos al mismo evento se entregan a la vez.
+
+---
+
+## Robustez (H12)
+
+- **Apagado ordenado.** Con `SIGTERM` o `SIGINT` el servidor deja de aceptar conexiones (también en `--hdhr-port`), corta las grabaciones en curso (lo recibido se vacía al archivo; si se cortan antes de su hora de fin la fila queda `failed` con `interrumpida por el apagado del servidor`), cierra las sesiones del hub (se matan los ffmpeg y se borran FIFO y carpetas de timeshift; los espectadores ven el final del flujo), entrega los webhooks pendientes, vuelca el WAL de SQLite y sale con código 0. Todo está acotado a unos 8 s; pasado ese tiempo sale con código 1.
+- **Reinicios y caídas.** Al arrancar, toda grabación que siguiera en `recording` pasa a `failed` con `interrumpida por un reinicio`.
+- **Errores de base de datos.** Las escrituras de las rutas `POST`, `PUT`, `PATCH` y `DELETE` más habituales devuelven `409` si una restricción se viola (un duplicado) y `500` con un mensaje en español si falla la escritura (disco lleno, base de datos dañada o de solo lectura). Cualquier otro pánico en un manejador responde `500` con el texto `error interno` y se registra con el método y la ruta; el servidor sigue atendiendo.
+- **Bucles de fondo.** Los refrescos automáticos de listas y guías, la copia diaria, el planificador de grabaciones y la pasada del DVR registran un fallo y continúan en la siguiente vuelta; el descubrimiento HDHomeRun (UDP y SSDP) se reinicia a los 5 s si entra en pánico.

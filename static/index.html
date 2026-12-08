@@ -513,7 +513,7 @@ function renderRecList(){
 }
 
 /* ---------------- ajustes ---------------- */
-const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['xtream','Xtream Codes','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
+const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['xtream','Xtream Codes','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['webhooks','Webhooks','radio',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
 const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
 const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
 async function renderAjustes(){
@@ -630,6 +630,12 @@ async version(){
   <div class="mf" style="justify-content:flex-start"><button class="btn" data-act="updcheck">${ic('refresh')}Comprobar ahora</button>${v.available&&v.installable?`<button class="btn pri" data-act="updo" data-v="${esc(v.latest)}">Actualizar a la ${esc(v.latest)}</button>`:''}</div>
   ${v.available&&!v.installable?`<div class="warn">${ic('alert')}<div>Esa versión no publica un binario para este equipo: actualiza la imagen o compila desde el código.</div></div>`:''}
   <div class="warn">${ic('alert')}<div>Los streams y las grabaciones en curso se cortan unos segundos durante el reinicio. En Docker el binario nuevo vive dentro del contenedor: si lo recreas, vuelve la versión de la imagen.</div></div></div>`},
+async webhooks(){
+  const d=await jget('/api/webhooks');S.whs=d.webhooks;S.whEv=d.events;
+  return `<div class="card"><h3>${ic('radio')}Webhooks</h3><p class="d">Avisos de eventos (reproducciones, grabaciones, refrescos de listas y guías, fallos de fuente, actualizaciones…) a servicios como Home Assistant, ntfy o n8n. Cada aviso es un POST JSON a la URL; con un secreto se firma con HMAC-SHA256 en la cabecera <code>X-Jineterr-Signature</code>. Se permiten direcciones de tu red local. Los avisos nunca llevan URL de origen, contraseñas ni claves.${d.dropped?` <b>${+d.dropped}</b> avisos descartados por cola llena desde el arranque.`:''}</p>
+  ${d.webhooks.map(w=>`<div class="item"><div class="l"><b>${esc(w.name)}${w.enabled?'':' <span class="tg g">pausado</span>'}${w.has_secret?' <span class="tg c">firmado</span>':''}</b><small>${esc(w.url)} · ${w.events.includes('*')?'todos los eventos':w.events.map(esc).join(', ')} · ${whState(w)}</small></div>
+   <div class="acts"><button class="btn sm" data-act="whtest" data-id="${w.id}">${ic('play')}Probar</button><button class="btn sm" data-act="whedit" data-id="${w.id}">${ic('edit')}Editar</button><button class="btn sm bad" data-act="whdel" data-id="${w.id}" data-n="${esc(w.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay webhooks.</div>'}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="whnew">${ic('plus')}Añadir webhook</button></div></div>`},
 async copias(){
   const bs=await jget('/api/backups');
   const dt=n=>{const d=n.slice(9,23);return `${d.slice(6,8)}/${d.slice(4,6)}/${d.slice(0,4)} ${d.slice(8,10)}:${d.slice(10,12)} UTC`};
@@ -637,6 +643,20 @@ async copias(){
   ${bs.map(b=>`<div class="item"><div class="l"><b>${dt(b.name)}</b><small>${fmtB(b.size)}</small></div><div class="acts"><a class="btn sm" href="/api/backups/${esc(b.name)}/download">${ic('disk')}Descargar</a><button class="btn sm" data-act="bkrest" data-n="${esc(b.name)}">Restaurar</button><button class="btn sm bad" data-act="bkdel" data-n="${esc(b.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay copias.</div>'}
   <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="bkmake">Crear copia ahora</button><label class="btn">Restaurar desde archivo…<input type="file" id="bkf" accept=".db" hidden></label></div></div>`}
 };
+
+const whState=w=>w.last_at?`<span class="tg ${w.last_error?'w':'g'}">${w.last_error?esc(w.last_error):(+w.last_status)+' correcto'}</span> ${esc(fmtDT(w.last_at))}`:'sin entregas todavía';
+function whModal(w){
+  const sel=new Set(w?w.events:['*']),ck=(v,t)=>`<label class="f" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" class="we" value="${esc(v)}" ${sel.has(v)?'checked':''}> ${t}</label>`;
+  modal(`<h3>${w?'Editar webhook':'Nuevo webhook'}</h3><div class="sub3">Recibe un POST JSON por cada evento elegido.</div>
+  <label class="f">Nombre</label><input class="in" id="w-n" maxlength="100" value="${esc(w?w.name:'')}">
+  <label class="f">URL (http:// o https://, hasta 2048 caracteres)</label><input class="in" id="w-u" maxlength="2048" value="${esc(w?w.url:'')}" placeholder="http://192.168.1.10:8123/api/webhook/…">
+  <label class="f">Secreto para firmar (opcional)${w&&w.has_secret?'. Déjalo vacío para conservar el actual':''}</label><input class="in" id="w-s" type="password" maxlength="200" autocomplete="new-password">
+  ${w&&w.has_secret?`<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-ns"> Quitar el secreto (dejar de firmar)</label>`:''}
+  <label class="f">Eventos</label>
+  <div style="max-height:220px;overflow:auto">${ck('*','Todos')}${S.whEv.map(e=>ck(e,`<code>${esc(e)}</code>`)).join('')}</div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-e" ${!w||w.enabled?'checked':''}> Activo</label>
+  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="whsave" data-id="${w?w.id:''}">Guardar</button></div>`,true);
+}
 
 /* ---------------- ventanas de canal ---------------- */
 function menuBtn(act,icn,txt,id,extra=''){return `<button class="btn" style="justify-content:flex-start;width:100%;margin-bottom:8px" data-act="${act}" data-id="${id}" ${extra}>${ic(icn)}${txt}</button>`}
@@ -845,6 +865,15 @@ updo:safe(async(d)=>{
   toast('Descargando la versión nueva…');await jpost('/api/update');toast('Instalada. Reiniciando…','ok');
   for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await (await fetch('/api/status')).json();if(s.version===d.v){location.reload();return}}catch{}}
   toast('El servidor aún no ha vuelto; recarga la página en un momento.','err')}),
+whnew:()=>whModal(null),
+whedit:(d)=>{const w=(S.whs||[]).find(x=>x.id==d.id);if(w)whModal(w)},
+whsave:safe(async(d)=>{
+  const b={name:$('#w-n').value,url:$('#w-u').value,events:$$('.we:checked').map(x=>x.value),enabled:$('#w-e').checked},s=$('#w-s').value;
+  if(d.id){if(s)b.secret=s;else if($('#w-ns')&&$('#w-ns').checked)b.secret='';await jpost(`/api/webhooks/${d.id}`,b,'PUT')}
+  else{b.secret=s;await jpost('/api/webhooks',b)}
+  mclose();toast('Guardado','ok');renderAjustes()}),
+whtest:safe(async(d)=>{const r=await jpost(`/api/webhooks/${d.id}/test`);toast(r.ok?`Entregado (HTTP ${r.status})`:`No se pudo entregar: ${r.error}`,r.ok?'ok':'err');renderAjustes()}),
+whdel:safe(async(d)=>{if(await ask(`¿Borrar el webhook «${d.n}»?`,{ok:'Borrar',bad:true})){await jpost(`/api/webhooks/${d.id}`,undefined,'DELETE');renderAjustes()}}),
 bkmake:safe(async()=>{await jpost('/api/backups');toast('Copia creada','ok');renderAjustes()}),
 bkdel:safe(async(d)=>{if(await ask('¿Borrar esta copia?',{ok:'Borrar',bad:true})){await jpost(`/api/backups/${d.n}`,undefined,'DELETE');renderAjustes()}}),
 bkrest:safe(async(d)=>{if(await ask('¿Restaurar esta copia?',{sub:'Se sustituirán TODOS los datos actuales por los de la copia.',ok:'Restaurar',bad:true})){await jpost(`/api/backups/${d.n}/restore`);location.reload()}}),

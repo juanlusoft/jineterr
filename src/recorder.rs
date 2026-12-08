@@ -1,13 +1,15 @@
 //! Grabaciones programadas: guardan MPEG-TS en disco usando el proxy compartido.
 use crate::{db::{Db, Recording, now}, hub::Hub, stream::Format};
 use futures_util::StreamExt;
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 pub struct Recorder {
     pub dir: PathBuf,
     active: Mutex<HashMap<i64, CancellationToken>>,
+    /// El servidor se está apagando: no se arrancan grabaciones y las que se cortan quedan como interrumpidas.
+    shutting: AtomicBool,
 }
 
 /// Borra un archivo solo si, ya resueltos los enlaces y los `..`, queda dentro de `dir`. `true` si lo borró.
@@ -24,7 +26,7 @@ fn slug(s: &str) -> String {
 impl Recorder {
     pub fn new(dir: PathBuf) -> Arc<Self> {
         std::fs::create_dir_all(&dir).ok();
-        Arc::new(Recorder { dir, active: Mutex::new(HashMap::new()) })
+        Arc::new(Recorder { dir, active: Mutex::new(HashMap::new()), shutting: AtomicBool::new(false) })
     }
 
     /// Detiene una grabación en curso conservando lo grabado.
@@ -38,36 +40,68 @@ impl Recorder {
         }
     }
 
+    /// Apagado: no se programan más grabaciones, se cortan las que están en curso (se vacía lo ya recibido al archivo
+    /// y la fila queda «failed» con el motivo) y se espera hasta `wait` a que terminen.
+    pub async fn shutdown(&self, wait: Duration) {
+        self.shutting.store(true, Ordering::SeqCst);
+        for t in self.active.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            t.cancel();
+        }
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < wait && !self.active.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     pub fn is_active(&self, id: i64) -> bool {
         self.active.lock().unwrap().contains_key(&id)
     }
 
     /// Bucle planificador: arranca las grabaciones cuya hora ha llegado.
     pub async fn scheduler(self: Arc<Self>, db: Arc<Db>, hub: Arc<Hub>) {
-        db.sweep_recordings(now(), true);
+        // Al arrancar, lo que quedó «recording» de una caída o un reinicio pasa a «failed».
+        crate::robust::guard("grabaciones", async { db.sweep_recordings(now(), true) }).await;
         loop {
-            db.sweep_recordings(now(), false);
-            for r in db.due_recordings(now()) {
-                let file = format!("{}-{}.ts", r.id, slug(&r.channel_name));
-                if !db.claim_recording(r.id, &file) {
-                    continue;
-                }
-                let token = CancellationToken::new();
-                self.active.lock().unwrap().insert(r.id, token.clone());
-                let (me, db, hub) = (self.clone(), db.clone(), hub.clone());
-                tokio::spawn(async move {
-                    let path = me.dir.join(&file);
-                    let res = record(&r, &db, &hub, &path, &token).await;
-                    let size = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
-                    match res {
-                        Ok(()) if size > 0 => db.finish_recording(r.id, if token.is_cancelled() { "stopped" } else { "done" }, None, size, None),
-                        Ok(()) => db.finish_recording(r.id, "failed", None, 0, Some("no se recibieron datos")),
-                        Err(e) => db.finish_recording(r.id, "failed", None, size, Some(&e)),
-                    }
-                    me.active.lock().unwrap().remove(&r.id);
-                });
-            }
+            // Cada pasada va protegida: un fallo (p. ej. de la base de datos) se registra y el bucle sigue.
+            crate::robust::guard("grabaciones", self.pass(&db, &hub)).await;
             tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    /// Una pasada del planificador: marca las perdidas y arranca las que ya les toca.
+    async fn pass(self: &Arc<Self>, db: &Arc<Db>, hub: &Arc<Hub>) {
+        if self.shutting.load(Ordering::SeqCst) {
+            return;
+        }
+        db.sweep_recordings(now(), false);
+        for r in db.due_recordings(now()) {
+            let file = format!("{}-{}.ts", r.id, slug(&r.channel_name));
+            if !db.claim_recording(r.id, &file) {
+                continue;
+            }
+            crate::webhooks::emit("recording.start", crate::webhooks::recording_data(r.id, r.channel_id, &r.channel_name, &r.title, "recording", None, None));
+            let token = CancellationToken::new();
+            self.active.lock().unwrap().insert(r.id, token.clone());
+            let (me, db, hub) = (self.clone(), db.clone(), hub.clone());
+            tokio::spawn(async move {
+                let path = me.dir.join(&file);
+                let res = record(&r, &db, &hub, &path, &token).await;
+                let size = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
+                // Cortada por el apagado antes de la hora de fin: no se da por buena.
+                let interrupted = me.shutting.load(Ordering::SeqCst) && now() < r.stop - 2;
+                let (status, error): (&str, Option<String>) = match res {
+                    Ok(()) if interrupted => ("failed", Some("interrumpida por el apagado del servidor".to_string())),
+                    Ok(()) if size > 0 => (if token.is_cancelled() { "stopped" } else { "done" }, None),
+                    Ok(()) => ("failed", Some("no se recibieron datos".to_string())),
+                    Err(e) => ("failed", Some(e)),
+                };
+                if let Err(e) = db.try_finish_recording(r.id, status, None, size, error.as_deref()) {
+                    eprintln!("[grabaciones] no se pudo guardar el final de la grabación {}: {e}", r.id);
+                }
+                let ev = if status == "failed" { "recording.failed" } else { "recording.done" };
+                crate::webhooks::emit(ev, crate::webhooks::recording_data(r.id, r.channel_id, &r.channel_name, &r.title, status, Some(size), error.as_deref()));
+                me.active.lock().unwrap().remove(&r.id);
+            });
         }
     }
 }
@@ -124,5 +158,73 @@ async fn record(r: &Recording, db: &Db, hub: &Arc<Hub>, path: &std::path::Path, 
     match f.as_mut() {
         Some(out) => out.flush().await.map_err(|e| e.to_string()),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Chan;
+    use crate::m3u::Channel;
+    use std::path::Path;
+
+    fn setup() -> (Arc<Db>, Arc<Hub>, Arc<Recorder>, Chan, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open(Path::new(":memory:")).unwrap());
+        let a = db.add_account("A", None, 0);
+        let c = Channel { name: "Canal".into(), group: "G".into(), logo: String::new(), tvg_id: String::new(), tvg_name: String::new(), number: None, catchup: None, catchup_days: None, url: "http://x/1".into(), key: None };
+        db.sync_account(a, &[c]);
+        let ch = db.channels()[0].clone();
+        let hub = Arc::new(Hub::new(0, dir.path().join("ts")));
+        let rec = Recorder::new(dir.path().join("rec"));
+        (db, hub, rec, ch, dir)
+    }
+
+    /// Al arrancar el planificador, lo que quedó «recording» de una caída o un reinicio pasa a «failed» con el motivo;
+    /// lo ya terminado y lo programado a futuro no se toca.
+    #[tokio::test]
+    async fn scheduler_start_marks_stale_recording_rows_failed() {
+        let (db, hub, rec, ch, _d) = setup();
+        let t = now();
+        let stale = db.add_recording(&ch, "colgada", t - 600, t + 600);
+        assert!(db.claim_recording(stale, "1-canal.ts"));
+        let done = db.add_recording(&ch, "hecha", t - 3600, t - 1800);
+        db.finish_recording(done, "done", Some("2.ts"), 10, None);
+        let later = db.add_recording(&ch, "luego", t + 7200, t + 8000);
+        assert_eq!(db.recording(stale).unwrap().status, "recording");
+
+        let task = tokio::spawn(rec.clone().scheduler(db.clone(), hub));
+        for _ in 0..100 {
+            if db.recording(stale).unwrap().status != "recording" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        task.abort();
+        let r = db.recording(stale).unwrap();
+        assert_eq!((r.status.as_str(), r.error.as_deref()), ("failed", Some("interrumpida por un reinicio")));
+        assert_eq!(db.recording(done).unwrap().status, "done");
+        assert_eq!(db.recording(later).unwrap().status, "scheduled");
+    }
+
+    /// El apagado corta las grabaciones en curso, espera a que terminen y no deja arrancar otras.
+    #[tokio::test]
+    async fn shutdown_stops_active_recordings_and_scheduling() {
+        let (db, hub, rec, ch, _d) = setup();
+        let t = now();
+        let due = db.add_recording(&ch, "ahora", t - 5, t + 600);
+        let token = CancellationToken::new();
+        rec.active.lock().unwrap().insert(999, token.clone());
+        let (r2, t2) = (rec.clone(), token.clone());
+        tokio::spawn(async move {
+            t2.cancelled().await;
+            r2.active.lock().unwrap().remove(&999);
+        });
+        let t0 = std::time::Instant::now();
+        rec.shutdown(Duration::from_secs(2)).await;
+        assert!(token.is_cancelled() && !rec.is_active(999));
+        assert!(t0.elapsed() < Duration::from_secs(1), "no espera de más cuando ya han terminado");
+        rec.pass(&db, &hub).await;
+        assert_eq!(db.recording(due).unwrap().status, "scheduled", "con el apagado en marcha no arranca nada");
     }
 }

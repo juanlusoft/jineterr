@@ -14,5 +14,7 @@ pub mod ssdp;
 pub mod cenc;
 pub mod update;
 pub mod stats;
+pub mod robust;
+pub mod webhooks;
 pub mod chanmgmt;
 pub mod dvr;
