@@ -1,6 +1,8 @@
 # API HTTP de Jineterr
 
-Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.2.0 del código; la versión en marcha la da `GET /api/status`.
+**Español** · [English](API.en.md)
+
+Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.1 del código; la versión en marcha la da `GET /api/status`.
 
 - **URL base:** `http://HOST:9192` (puerto por defecto 9192; `--port` lo cambia). Con `--hdhr-port N` el servidor escucha además en ese puerto con un conjunto mínimo de rutas (ver [HDHomeRun](#hdhomerun)).
 - **Formato:** JSON, salvo que el endpoint indique otra cosa (HTML, M3U, XMLTV, MPEG-TS, MP4, binarios o texto).
@@ -74,7 +76,7 @@ Interfaz web (HTML embebido en el binario). Acceso: público. Respuesta `text/ht
 Acceso: público.
 
 ```json
-{ "setup_needed": false, "version": "1.2.0" }
+{ "setup_needed": false, "version": "1.3.1" }
 ```
 
 `setup_needed` es `true` mientras no exista ningún usuario.
@@ -800,7 +802,7 @@ Compatibilidad con el protocolo Xtream Codes para **TV en directo**, para que Ti
 
 **Está apagado por defecto.** El protocolo pone la contraseña dentro de las URL de cada canal, así que puede acabar en historiales, registros de proxys inversos y listas M3U. Mientras el ajuste `xtream_enabled` no sea `1`, todas las rutas de protocolo responden `404`. Si el servidor sale de tu red, úsalo detrás de HTTPS.
 
-### Ajustes
+### Ajustes de Xtream
 
 | Método | Ruta | Significado |
 |---|---|---|

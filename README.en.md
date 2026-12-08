@@ -46,7 +46,7 @@ The interface is available in Spanish and English: it picks one from your browse
 - **Backups**: manual, automatic every 24 h (the last 10), download and restore.
 - **Updates** from the panel.
 
-The full HTTP API is in [docs/API.md](docs/API.md) (in Spanish).
+The full HTTP API is in [docs/API.en.md](docs/API.en.md).
 
 ## Docker Compose
 
