@@ -14,6 +14,33 @@ pub struct Account {
     pub refresh_hours: i64,
     pub last_refresh: i64,
     pub channels: i64,
+    /// Máximo de streams simultáneos de la cuenta (0 = sin límite).
+    pub max_streams: i64,
+    /// User-Agent con el que se descarga la lista y se abren sus fuentes (`None` = el de navegador por defecto).
+    pub user_agent: Option<String>,
+}
+
+/// Cambios de una cuenta (todos opcionales). `user_agent` vacío lo quita.
+#[derive(Debug, Default, Deserialize)]
+pub struct AccountPatch {
+    pub name: Option<String>,
+    pub refresh_hours: Option<i64>,
+    pub max_streams: Option<i64>,
+    pub user_agent: Option<String>,
+}
+
+/// Máximo admitido para el límite de streams de una cuenta.
+pub const MAX_ACCOUNT_STREAMS: i64 = 1000;
+
+/// Valida y normaliza el límite de streams y el User-Agent de una cuenta; devuelve el User-Agent limpio.
+pub fn check_account_opts(max_streams: Option<i64>, user_agent: Option<&str>) -> Result<Option<String>, String> {
+    if max_streams.is_some_and(|m| !(0..=MAX_ACCOUNT_STREAMS).contains(&m)) {
+        return Err(format!("el límite de streams debe estar entre 0 y {MAX_ACCOUNT_STREAMS} (0 = sin límite)"));
+    }
+    match user_agent {
+        Some(ua) => crate::stream::clean_user_agent(ua),
+        None => Ok(None),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -41,6 +68,9 @@ pub struct Chan {
     pub has_catchup: bool,
     /// Fuentes alternativas (manuales + duplicados fusionados).
     pub extra_sources: i64,
+    /// Perfil de stream: copy (por defecto), transcode o audio.
+    #[serde(default)]
+    pub profile: crate::stream::Profile,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -51,6 +81,8 @@ pub struct Patch {
     pub number: Option<i64>,
     pub enabled: Option<bool>,
     pub epg_id: Option<String>,
+    /// Perfil de stream; el enumerado cerrado rechaza cualquier otro valor al deserializar.
+    pub profile: Option<crate::stream::Profile>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -60,7 +92,7 @@ pub struct SyncResult {
     pub removed: usize,
 }
 
-const COLS: &str = "id,account_id,name,grp,logo,tvg_id,url,key,number,enabled,position,epg_id,tvg_name,catchup_source,catchup_days,(SELECT COUNT(*) FROM channel_sources s WHERE s.channel_id=channels.id)+(SELECT COUNT(*) FROM channels m WHERE m.merged_into=channels.id)";
+const COLS: &str = "id,account_id,name,grp,logo,tvg_id,url,key,number,enabled,position,epg_id,tvg_name,catchup_source,catchup_days,(SELECT COUNT(*) FROM channel_sources s WHERE s.channel_id=channels.id)+(SELECT COUNT(*) FROM channels m WHERE m.merged_into=channels.id),profile";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Chan> {
     Ok(Chan {
@@ -82,6 +114,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Chan> {
         catchup_source: r.get(13)?,
         catchup_days: r.get(14)?,
         extra_sources: r.get(15)?,
+        profile: crate::stream::Profile::parse(&r.get::<_, String>(16)?),
     })
 }
 
@@ -133,7 +166,13 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                expires INTEGER NOT NULL);",
     )?;
-    for (col, ty) in [("epg_id", "TEXT"), ("tvg_name", "TEXT NOT NULL DEFAULT ''"), ("merged_into", "INTEGER"), ("catchup_source", "TEXT"), ("catchup_days", "INTEGER")] {
+    for (col, ty) in [("max_streams", "INTEGER NOT NULL DEFAULT 0"), ("user_agent", "TEXT")] {
+        let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            c.execute(&format!("ALTER TABLE accounts ADD COLUMN {col} {ty}"), [])?;
+        }
+    }
+    for (col, ty) in [("epg_id", "TEXT"), ("tvg_name", "TEXT NOT NULL DEFAULT ''"), ("merged_into", "INTEGER"), ("catchup_source", "TEXT"), ("catchup_days", "INTEGER"), ("profile", "TEXT NOT NULL DEFAULT 'copy'")] {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
         if !has {
             c.execute(&format!("ALTER TABLE channels ADD COLUMN {col} {ty}"), [])?;
@@ -159,10 +198,10 @@ impl Db {
     pub fn accounts(&self) -> Vec<Account> {
         let c = self.conn();
         let mut st = c
-            .prepare("SELECT a.id,a.name,a.url,a.refresh_hours,a.last_refresh,(SELECT COUNT(*) FROM channels WHERE account_id=a.id) FROM accounts a ORDER BY a.id")
+            .prepare("SELECT a.id,a.name,a.url,a.refresh_hours,a.last_refresh,(SELECT COUNT(*) FROM channels WHERE account_id=a.id),a.max_streams,a.user_agent FROM accounts a ORDER BY a.id")
             .unwrap();
         st.query_map([], |r| {
-            Ok(Account { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, refresh_hours: r.get(3)?, last_refresh: r.get(4)?, channels: r.get(5)? })
+            Ok(Account { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, refresh_hours: r.get(3)?, last_refresh: r.get(4)?, channels: r.get(5)?, max_streams: r.get(6)?, user_agent: r.get(7)? })
         })
         .unwrap()
         .flatten()
@@ -177,6 +216,32 @@ impl Db {
         let c = self.conn();
         c.execute("INSERT INTO accounts(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
         c.last_insert_rowid()
+    }
+
+    /// Fija el límite de streams y el User-Agent de una cuenta (ya validados con `check_account_opts`).
+    pub fn set_account_opts(&self, id: i64, max_streams: i64, user_agent: Option<&str>) {
+        self.conn().execute("UPDATE accounts SET max_streams=?, user_agent=? WHERE id=?", params![max_streams, user_agent, id]).unwrap();
+    }
+
+    /// Aplica los cambios ya validados; `false` si la cuenta no existe.
+    pub fn update_account(&self, id: i64, p: &AccountPatch) -> bool {
+        let c = self.conn();
+        if c.query_row("SELECT 1 FROM accounts WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_none() {
+            return false;
+        }
+        if let Some(v) = &p.name {
+            c.execute("UPDATE accounts SET name=? WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = p.refresh_hours {
+            c.execute("UPDATE accounts SET refresh_hours=? WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = p.max_streams {
+            c.execute("UPDATE accounts SET max_streams=? WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = &p.user_agent {
+            c.execute("UPDATE accounts SET user_agent=? WHERE id=?", params![Some(v.as_str()).filter(|v| !v.is_empty()), id]).unwrap();
+        }
+        true
     }
 
     pub fn delete_account(&self, id: i64) -> bool {
@@ -265,6 +330,9 @@ impl Db {
         }
         if let Some(v) = p.enabled {
             n += c.execute("UPDATE channels SET enabled=? WHERE id=?", params![v as i64, id]).unwrap();
+        }
+        if let Some(v) = p.profile {
+            n += c.execute("UPDATE channels SET profile=? WHERE id=?", params![v.as_str(), id]).unwrap();
         }
         n > 0 || c.query_row("SELECT 1 FROM channels WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_some()
     }
@@ -702,7 +770,20 @@ impl Db {
 
     /// Todas las fuentes del canal para el proxy, por prioridad: con clave van por DASH+ClearKey y sin ella, directas.
     pub fn proxy_sources(&self, channel: i64) -> Vec<crate::hub::Src> {
-        self.sources(channel).into_iter().map(|s| crate::hub::Src { url: s.url, key: s.key, account: s.account }).collect()
+        let profile = self.channel(channel).map(|c| c.profile).unwrap_or_default();
+        // límite y User-Agent de cada cuenta: se leen una vez para todas las fuentes del canal
+        let accs: std::collections::HashMap<i64, (usize, Option<String>)> = {
+            let c = self.conn();
+            let mut st = c.prepare("SELECT id,max_streams,user_agent FROM accounts").unwrap();
+            st.query_map([], |r| Ok((r.get::<_, i64>(0)?, (r.get::<_, i64>(1)?.max(0) as usize, r.get::<_, Option<String>>(2)?)))).unwrap().flatten().collect()
+        };
+        self.sources(channel)
+            .into_iter()
+            .map(|s| {
+                let (account_max, user_agent) = s.account.and_then(|a| accs.get(&a).cloned()).unwrap_or((0, None));
+                crate::hub::Src { url: s.url, key: s.key, account: s.account, account_max, user_agent, profile }
+            })
+            .collect()
     }
 
     pub fn add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> Option<i64> {
@@ -894,19 +975,64 @@ mod tests {
         assert_eq!(
             p,
             vec![
-                crate::hub::Src { url: "http://c/1".into(), key: Some("kk".into()), account: Some(a) },
-                crate::hub::Src { url: "http://b/1".into(), key: None, account: Some(b) },
-                crate::hub::Src { url: "http://c/2".into(), key: None, account: None },
+                crate::hub::Src { url: "http://c/1".into(), key: Some("kk".into()), account: Some(a), ..Default::default() },
+                crate::hub::Src { url: "http://b/1".into(), key: None, account: Some(b), ..Default::default() },
+                crate::hub::Src { url: "http://c/2".into(), key: None, account: None, ..Default::default() },
             ]
         );
         let otro = vis.iter().find(|c| c.name == "Otro").unwrap();
-        assert_eq!(db.proxy_sources(otro.id), vec![crate::hub::Src { url: "http://a/2".into(), key: None, account: Some(a) }]);
+        assert_eq!(db.proxy_sources(otro.id), vec![crate::hub::Src { url: "http://a/2".into(), key: None, account: Some(a), ..Default::default() }]);
         assert!(db.delete_source(m2));
         // un refresco de la cuenta B mantiene el duplicado oculto
         db.sync_account(b, &[ch("LA 1", "http://b/1"), ch("Solo B", "http://b/3")]);
         assert_eq!(db.channels().len(), 3);
         assert_eq!(db.unmerge(main.id), 1);
         assert_eq!(db.channels().len(), 4);
+    }
+    #[test]
+    fn account_limit_ua_and_profile_reach_the_proxy() {
+        use crate::stream::Profile;
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        let b = db.add_account("B", None, 0);
+        assert_eq!((db.account(a).unwrap().max_streams, db.account(a).unwrap().user_agent), (0, None), "por defecto: sin límite ni UA");
+        db.set_account_opts(a, 2, Some("VLC/3.0"));
+        db.sync_account(a, &[ch("Uno", "http://a/1")]);
+        db.sync_account(b, &[ch("UNO", "http://b/1")]);
+        db.merge_duplicates();
+        let c = db.channels().into_iter().find(|c| c.name == "Uno").unwrap();
+        assert_eq!(c.profile, Profile::Copy);
+        let m = db.add_source(c.id, "http://m/1", None, "").unwrap();
+        let p = db.proxy_sources(c.id);
+        assert_eq!((p[0].account_max, p[0].user_agent.as_deref()), (2, Some("VLC/3.0")));
+        assert_eq!((p[1].account_max, p[1].user_agent.clone()), (0, None), "la cuenta B no tiene ajustes");
+        assert_eq!((p[2].account, p[2].account_max, p[2].user_agent.clone()), (None, 0, None), "las manuales no tienen cuenta");
+        // el perfil es del canal y llega a todas sus fuentes
+        assert!(db.update_channel(c.id, &Patch { profile: Some(Profile::Audio), ..Default::default() }));
+        assert_eq!(db.channel(c.id).unwrap().profile, Profile::Audio);
+        assert!(db.proxy_sources(c.id).iter().all(|s| s.profile == Profile::Audio));
+        // un refresco de la cuenta no pisa el perfil
+        db.sync_account(a, &[ch("Uno", "http://a/1")]);
+        assert_eq!(db.channel(c.id).unwrap().profile, Profile::Audio);
+        // actualizar la cuenta: lo no indicado se conserva y un UA vacío lo quita
+        assert!(db.update_account(a, &AccountPatch { max_streams: Some(5), ..Default::default() }));
+        let acc = db.account(a).unwrap();
+        assert_eq!((acc.max_streams, acc.user_agent.as_deref()), (5, Some("VLC/3.0")));
+        assert!(db.update_account(a, &AccountPatch { user_agent: Some(String::new()), name: Some("Z".into()), ..Default::default() }));
+        let acc = db.account(a).unwrap();
+        assert_eq!((acc.max_streams, acc.user_agent, acc.name.as_str()), (5, None, "Z"));
+        assert!(!db.update_account(999, &AccountPatch::default()));
+        db.delete_source(m);
+    }
+    #[test]
+    fn account_opts_validation() {
+        assert_eq!(check_account_opts(Some(0), Some("")).unwrap(), None);
+        assert_eq!(check_account_opts(Some(1000), Some(" UA ")).unwrap().as_deref(), Some("UA"));
+        assert!(check_account_opts(Some(-1), None).is_err());
+        assert!(check_account_opts(Some(1001), None).is_err());
+        assert!(check_account_opts(None, Some("x\ny")).is_err());
+        assert!(check_account_opts(None, Some(&"u".repeat(300))).is_err());
+        assert_eq!(check_account_opts(None, None).unwrap(), None);
     }
     #[test]
     fn direct_play_setting() {
@@ -1027,6 +1153,11 @@ mod restore_tests {
         assert_eq!((cs[0].name.as_str(), cs[0].extra_sources, cs[0].epg_id.clone()), ("Uno", 0, None));
         assert!(db.groups().len() == 1 && db.epg_sources().is_empty() && db.recordings().is_empty());
         assert_eq!(db.get_setting("x"), None);
+        // las columnas de límite, User-Agent y perfil también se añaden, con sus valores por defecto
+        let acc = db.account(1).unwrap();
+        assert_eq!((acc.max_streams, acc.user_agent), (0, None));
+        assert_eq!(cs[0].profile, crate::stream::Profile::Copy);
+        assert_eq!(db.proxy_sources(cs[0].id)[0].account_max, 0);
         // y se puede seguir escribiendo con el esquema actual
         assert_eq!(db.merge_duplicates().merged, 0);
         assert_eq!(db.automap().matched, 0);

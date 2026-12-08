@@ -25,11 +25,58 @@ const PENALTY_SECS: i64 = 90;
 
 /// Fuente reproducible: URL (MPD si lleva clave ClearKey; si no, cualquier stream que ffmpeg lea) y cuenta M3U
 /// de la que viene (`None` en las manuales).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Src {
     pub url: String,
     pub key: Option<String>,
     pub account: Option<i64>,
+    /// Máximo de conexiones simultáneas de la cuenta (0 = sin límite).
+    pub account_max: usize,
+    /// User-Agent de la cuenta, si lo tiene.
+    pub user_agent: Option<String>,
+    /// Perfil de stream del canal.
+    pub profile: stream::Profile,
+}
+
+/// Conexiones en uso por cuenta (una sesión = una conexión al origen, con los espectadores que tenga).
+#[derive(Clone, Default)]
+pub struct Slots(Arc<Mutex<HashMap<i64, usize>>>);
+
+/// Mientras exista, ocupa un hueco de la cuenta.
+pub struct SlotGuard {
+    slots: Slots,
+    account: i64,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        let mut m = self.slots.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.account) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.account);
+            }
+        }
+    }
+}
+
+impl Slots {
+    /// Reserva un hueco de la cuenta si hay sitio (comprobar y contar es una sola operación: sin carreras).
+    pub fn reserve(&self, account: i64, max: usize) -> Option<SlotGuard> {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.entry(account).or_insert(0);
+        if max > 0 && *n >= max {
+            return None;
+        }
+        *n += 1;
+        Some(SlotGuard { slots: self.clone(), account })
+    }
+    pub fn used(&self, account: i64) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&account).copied().unwrap_or(0)
+    }
+    pub fn snapshot(&self) -> HashMap<i64, usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 /// Sin datos durante este tiempo la sesión se da por muerta y se recrea en la siguiente petición.
 const STALL: Duration = Duration::from_secs(30);
@@ -123,6 +170,8 @@ pub struct Hub {
     /// Máximo de streams simultáneos (0 = sin límite) y los que no pasan por una sesión compartida.
     max_streams: AtomicUsize,
     extra: Arc<AtomicUsize>,
+    /// Huecos ocupados por cuenta (límite de conexiones de cada lista).
+    slots: Slots,
     /// Un cerrojo por (canal, formato) mientras se arranca su sesión: quien llega a la vez espera a esa
     /// sesión en lugar de lanzar otra, y los demás canales no se quedan bloqueados.
     starting: Mutex<HashMap<(i64, Format), Arc<tokio::sync::Mutex<()>>>>,
@@ -231,7 +280,7 @@ async fn first_bytes(run: &mut stream::Running) -> Result<Vec<u8>, String> {
     }
 }
 
-async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: stream::Running, first: Vec<u8>) {
+async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: stream::Running, first: Vec<u8>, slot: Option<SlotGuard>) {
     let mut out = run.child.stdout.take().unwrap();
     let mut buf = first;
     emit(&sess, &mut buf);
@@ -265,6 +314,7 @@ async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: st
         let _ = std::fs::remove_dir_all(&ts.lock().unwrap().dir);
     }
     drop(run); // mata ffmpeg y borra los FIFO
+    drop(slot); // la conexión con el origen ya está cerrada: el hueco de la cuenta queda libre
 }
 
 /// Mientras exista, cuenta como un stream en uso.
@@ -340,7 +390,12 @@ impl Hub {
     /// Se une a la sesión del canal (creándola si hace falta) y devuelve el flujo de bytes.
     pub fn new(timeshift_minutes: i64, dir: PathBuf) -> Hub {
         let _ = std::fs::remove_dir_all(&dir);
-        Hub { sessions: Default::default(), ts_window: timeshift_minutes.max(0) * 60, ts_dir: dir, bad: Default::default(), max_streams: AtomicUsize::new(0), extra: Default::default(), starting: Default::default() }
+        Hub { sessions: Default::default(), ts_window: timeshift_minutes.max(0) * 60, ts_dir: dir, bad: Default::default(), max_streams: AtomicUsize::new(0), extra: Default::default(), slots: Default::default(), starting: Default::default() }
+    }
+
+    /// Conexiones en uso por cuenta.
+    pub fn account_usage(&self) -> HashMap<i64, usize> {
+        self.slots.snapshot()
     }
 
     pub fn set_max(&self, n: usize) {
@@ -427,7 +482,7 @@ impl Hub {
         if let Some(e) = limit(self.sessions.lock().await.len()) {
             return Err(e);
         }
-        let (run, used, clearkey, first) = self.start_first(channel, sources, fmt).await?;
+        let (run, used, clearkey, first, slot) = self.start_first(channel, sources, fmt).await?;
         let mut map = self.sessions.lock().await;
         // Mientras se arrancaba pudieron abrirse otros canales: se vuelve a comprobar el límite.
         if let Some(e) = limit(map.len()) {
@@ -455,33 +510,52 @@ impl Hub {
         drop(map);
         // El primer espectador se suscribe antes de que empiece a leerse ffmpeg.
         let st = Self::join(&s, back);
-        tokio::spawn(pump(self.clone(), k, s.clone(), run, first));
+        tokio::spawn(pump(self.clone(), k, s.clone(), run, first, slot));
         Ok(st)
     }
 
     /// Prueba las fuentes por orden (las penalizadas, al final) y arranca la primera que responde.
     /// Devuelve también los primeros bytes ya leídos de una fuente directa (vacío con ClearKey).
-    async fn start_first(&self, channel: i64, sources: &[Src], fmt: Format) -> Result<(stream::Running, String, bool, Vec<u8>), String> {
+    /// Las fuentes de una cuenta que ya está en su límite de conexiones se saltan sin penalizarlas; el hueco
+    /// se reserva antes de arrancar ffmpeg y se libera si la fuente falla.
+    async fn start_first(&self, channel: i64, sources: &[Src], fmt: Format) -> Result<(stream::Running, String, bool, Vec<u8>, Option<SlotGuard>), String> {
         let now = crate::db::now();
         let (ok, bad): (Vec<&Src>, Vec<&Src>) = {
             let b = self.bad.lock().unwrap();
             sources.iter().partition(|s| b.get(&(channel, s.url.clone())).is_none_or(|until| *until <= now))
         };
         let mut last = String::from("el canal no tiene fuentes");
+        let (mut tried, mut limited) = (0usize, 0usize);
         for s in ok.into_iter().chain(bad) {
-            let res = match stream::start(&s.url, s.key.as_deref(), Stdio::piped(), fmt).await {
+            let slot = match s.account {
+                Some(a) if s.account_max > 0 => match self.slots.reserve(a, s.account_max) {
+                    Some(g) => Some(g),
+                    None => {
+                        eprintln!("[hub] canal {channel}: la cuenta {a} está en su límite de {} conexiones; se prueba la siguiente fuente", s.account_max);
+                        limited += 1;
+                        continue;
+                    }
+                },
+                _ => None,
+            };
+            tried += 1;
+            let opts = stream::Opts { user_agent: s.user_agent.clone(), profile: s.profile };
+            let res = match stream::start_with(&s.url, s.key.as_deref(), Stdio::piped(), fmt, &opts).await {
                 Ok(mut run) if s.key.is_none() => first_bytes(&mut run).await.map(|b| (run, b)),
                 Ok(run) => Ok((run, Vec::new())),
                 Err(e) => Err(e),
             };
             match res {
-                Ok((run, first)) => return Ok((run, s.url.clone(), s.key.is_some(), first)),
+                Ok((run, first)) => return Ok((run, s.url.clone(), s.key.is_some(), first, slot)),
                 Err(e) => {
                     eprintln!("[hub] canal {channel}: la fuente falla ({e}); se prueba la siguiente");
                     self.penalize(channel, &s.url);
                     last = e;
                 }
             }
+        }
+        if tried == 0 && limited > 0 {
+            return Err("límite de conexiones de la cuenta alcanzado: todas las fuentes del canal están en su máximo".into());
         }
         Err(last)
     }
@@ -595,6 +669,69 @@ mod tests {
         let mut buf = vec![0, 0, 0, 3, b'x', b'x', b'x', b'x', 1];
         assert!(split_boxes(&mut buf).is_empty());
         assert!(buf.is_empty());
+    }
+    fn src(url: &str, account: Option<i64>, max: usize) -> Src {
+        Src { url: url.into(), account, account_max: max, ..Default::default() }
+    }
+    #[test]
+    fn slots_count_per_account() {
+        let s = Slots::default();
+        let a = s.reserve(1, 2).unwrap();
+        let _b = s.reserve(1, 2).unwrap();
+        assert!(s.reserve(1, 2).is_none(), "tercera conexión: sobre el límite");
+        assert!(s.reserve(2, 2).is_some(), "otra cuenta no se ve afectada");
+        assert_eq!(s.used(1), 2);
+        drop(a);
+        assert_eq!(s.used(1), 1);
+        assert!(s.reserve(1, 2).is_some());
+        assert!(s.reserve(3, 0).is_some() && s.reserve(3, 0).is_some(), "0 = sin límite");
+    }
+    #[test]
+    fn slots_no_race() {
+        let s = Slots::default();
+        let got: Vec<_> = (0..16)
+            .map(|_| {
+                let s = s.clone();
+                std::thread::spawn(move || s.reserve(7, 3))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|h| h.join().unwrap())
+            .collect();
+        assert_eq!(got.len(), 3, "con 16 intentos a la vez solo caben 3");
+        assert_eq!(s.used(7), 3);
+        drop(got);
+        assert_eq!(s.used(7), 0);
+        assert!(s.snapshot().is_empty());
+    }
+    fn hub() -> Arc<Hub> {
+        let dir = std::env::temp_dir().join(format!("jineterr-hubtest-{}-{:?}", std::process::id(), std::thread::current().id()));
+        Arc::new(Hub::new(0, dir))
+    }
+    #[tokio::test]
+    async fn start_first_skips_account_at_limit_without_penalty() {
+        let h = hub();
+        let _held = h.slots.reserve(1, 1).unwrap();
+        // Solo hay una fuente y su cuenta está llena: error «límite» y la fuente no se penaliza.
+        let e = h.start_first(5, &[src("http://a/1", Some(1), 1)], Format::Ts).await.err().unwrap();
+        assert!(e.starts_with("límite"), "{e}");
+        assert!(h.bad.lock().unwrap().is_empty());
+        // La primera está llena, la segunda (de otra cuenta, aquí con un esquema que ffmpeg no abre) se prueba:
+        // el error ya no es el del límite, y solo la segunda queda penalizada.
+        let e = h.start_first(5, &[src("http://a/1", Some(1), 1), src("file:///x", Some(2), 1)], Format::Ts).await.err().unwrap();
+        assert!(!e.starts_with("límite"), "{e}");
+        let bad = h.bad.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(bad, vec![(5, "file:///x".to_string())]);
+        // El hueco reservado para la fuente que falló se liberó; el de la cuenta llena sigue ocupado.
+        assert_eq!((h.slots.used(1), h.slots.used(2)), (1, 0));
+    }
+    #[tokio::test]
+    async fn start_first_without_limit_ignores_slots() {
+        let h = hub();
+        let e = h.start_first(1, &[src("file:///x", Some(1), 0)], Format::Ts).await.err().unwrap();
+        assert!(!e.starts_with("límite"));
+        assert_eq!(h.slots.used(1), 0, "sin límite no se reserva nada");
+        assert!(h.start_first(1, &[], Format::Ts).await.err().unwrap().contains("no tiene fuentes"));
     }
     #[test]
     fn ts_alignment() {
