@@ -1,0 +1,934 @@
+//! Persistencia SQLite: cuentas M3U y canales editables.
+use crate::m3u::Channel;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{path::Path, sync::Mutex};
+
+pub struct Db(pub Mutex<Connection>);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub url: Option<String>,
+    pub refresh_hours: i64,
+    pub last_refresh: i64,
+    pub channels: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Chan {
+    pub id: i64,
+    pub account_id: i64,
+    pub name: String,
+    pub group: String,
+    pub logo: String,
+    pub tvg_id: String,
+    pub tvg_name: String,
+    pub url: String,
+    /// La clave ClearKey no se expone en la API (solo `has_key`).
+    #[serde(skip_serializing)]
+    pub key: Option<String>,
+    pub has_key: bool,
+    pub number: Option<i64>,
+    pub enabled: bool,
+    pub position: i64,
+    pub epg_id: Option<String>,
+    /// Plantilla de catch-up: no se expone en la API (solo `catchup_days`).
+    #[serde(skip)]
+    pub catchup_source: Option<String>,
+    pub catchup_days: Option<i64>,
+    pub has_catchup: bool,
+    /// Fuentes alternativas (manuales + duplicados fusionados).
+    pub extra_sources: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Patch {
+    pub name: Option<String>,
+    pub group: Option<String>,
+    pub logo: Option<String>,
+    pub number: Option<i64>,
+    pub enabled: Option<bool>,
+    pub epg_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct SyncResult {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+}
+
+const COLS: &str = "id,account_id,name,grp,logo,tvg_id,url,key,number,enabled,position,epg_id,tvg_name,catchup_source,catchup_days,(SELECT COUNT(*) FROM channel_sources s WHERE s.channel_id=channels.id)+(SELECT COUNT(*) FROM channels m WHERE m.merged_into=channels.id)";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Chan> {
+    Ok(Chan {
+        id: r.get(0)?,
+        account_id: r.get(1)?,
+        name: r.get(2)?,
+        group: r.get(3)?,
+        logo: r.get(4)?,
+        tvg_id: r.get(5)?,
+        url: r.get(6)?,
+        key: r.get::<_, Option<String>>(7)?,
+        has_key: r.get::<_, Option<String>>(7)?.is_some(),
+        number: r.get(8)?,
+        enabled: r.get::<_, i64>(9)? != 0,
+        position: r.get(10)?,
+        epg_id: r.get(11)?,
+        tvg_name: r.get(12)?,
+        has_catchup: r.get::<_, Option<String>>(13)?.is_some(),
+        catchup_source: r.get(13)?,
+        catchup_days: r.get(14)?,
+        extra_sources: r.get(15)?,
+    })
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+impl Db {
+    pub fn open(path: &Path) -> rusqlite::Result<Db> {
+        let c = if path.as_os_str() == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS accounts(
+               id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT,
+               refresh_hours INTEGER NOT NULL DEFAULT 0, last_refresh INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS channels(
+               id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+               src_name TEXT NOT NULL, name TEXT NOT NULL, grp TEXT NOT NULL DEFAULT '',
+               logo TEXT NOT NULL DEFAULT '', tvg_id TEXT NOT NULL DEFAULT '', tvg_name TEXT NOT NULL DEFAULT '', catchup_source TEXT, catchup_days INTEGER,
+               url TEXT NOT NULL, key TEXT, number INTEGER, enabled INTEGER NOT NULL DEFAULT 1,
+               position INTEGER NOT NULL DEFAULT 0,
+               edited_name INTEGER NOT NULL DEFAULT 0, edited_grp INTEGER NOT NULL DEFAULT 0,
+               edited_logo INTEGER NOT NULL DEFAULT 0,
+               UNIQUE(account_id, src_name, url));
+             CREATE TABLE IF NOT EXISTS epg_sources(
+               id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT,
+               refresh_hours INTEGER NOT NULL DEFAULT 0, last_refresh INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS programmes(
+               id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES epg_sources(id) ON DELETE CASCADE,
+               channel TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+               title TEXT NOT NULL, desc TEXT NOT NULL DEFAULT '');
+             CREATE INDEX IF NOT EXISTS prog_ch ON programmes(channel,start);
+             CREATE TABLE IF NOT EXISTS epg_channels(
+               source_id INTEGER NOT NULL REFERENCES epg_sources(id) ON DELETE CASCADE,
+               id TEXT NOT NULL, name TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS epgch_src ON epg_channels(source_id);
+             CREATE TABLE IF NOT EXISTS recordings(
+               id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL,
+               title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+               status TEXT NOT NULL DEFAULT 'scheduled', file TEXT, size INTEGER NOT NULL DEFAULT 0, error TEXT);
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS group_rules(grp TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS channel_sources(
+               id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+               url TEXT NOT NULL, key TEXT, label TEXT NOT NULL DEFAULT '');
+             CREATE TABLE IF NOT EXISTS users(
+               id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
+               admin INTEGER NOT NULL DEFAULT 0, api_token TEXT NOT NULL UNIQUE);
+             CREATE TABLE IF NOT EXISTS sessions(
+               token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+               expires INTEGER NOT NULL);",
+        )?;
+        let _ = c.execute("ALTER TABLE channels ADD COLUMN epg_id TEXT", []);
+        let _ = c.execute("ALTER TABLE channels ADD COLUMN tvg_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = c.execute("ALTER TABLE channels ADD COLUMN merged_into INTEGER", []);
+        let _ = c.execute("ALTER TABLE channels ADD COLUMN catchup_source TEXT", []);
+        let _ = c.execute("ALTER TABLE channels ADD COLUMN catchup_days INTEGER", []);
+        Ok(Db(Mutex::new(c)))
+    }
+
+    pub fn accounts(&self) -> Vec<Account> {
+        let c = self.0.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT a.id,a.name,a.url,a.refresh_hours,a.last_refresh,(SELECT COUNT(*) FROM channels WHERE account_id=a.id) FROM accounts a ORDER BY a.id")
+            .unwrap();
+        st.query_map([], |r| {
+            Ok(Account { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, refresh_hours: r.get(3)?, last_refresh: r.get(4)?, channels: r.get(5)? })
+        })
+        .unwrap()
+        .flatten()
+        .collect()
+    }
+
+    pub fn account(&self, id: i64) -> Option<Account> {
+        self.accounts().into_iter().find(|a| a.id == id)
+    }
+
+    pub fn add_account(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO accounts(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
+        c.last_insert_rowid()
+    }
+
+    pub fn delete_account(&self, id: i64) -> bool {
+        self.0.lock().unwrap().execute("DELETE FROM accounts WHERE id=?", [id]).unwrap() > 0
+    }
+
+    /// Sincroniza los canales de una cuenta con la lista parseada, respetando las ediciones.
+    pub fn sync_account(&self, account: i64, parsed: &[Channel]) -> SyncResult {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction().unwrap();
+        let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels", [], |r| r.get(0)).unwrap();
+        let mut seen: Vec<i64> = Vec::new();
+        let (mut added, mut updated) = (0, 0);
+        for p in parsed {
+            let found: Option<i64> = tx
+                .query_row("SELECT id FROM channels WHERE account_id=? AND src_name=? AND url=?", params![account, p.name, p.url], |r| r.get(0))
+                .optional()
+                .unwrap();
+            if let Some(id) = found {
+                tx.execute(
+                    "UPDATE channels SET key=?, tvg_id=?, tvg_name=?, catchup_source=?, catchup_days=?,
+                       name=CASE WHEN edited_name=1 THEN name ELSE ? END,
+                       grp=CASE WHEN edited_grp=1 THEN grp ELSE ? END,
+                       logo=CASE WHEN edited_logo=1 THEN logo ELSE ? END WHERE id=?",
+                    params![p.key, p.tvg_id, p.tvg_name, p.catchup, p.catchup_days, p.name, p.group, p.logo, id],
+                )
+                .unwrap();
+                seen.push(id);
+                updated += 1;
+            } else {
+                tx.execute(
+                    "INSERT INTO channels(account_id,src_name,name,grp,logo,tvg_id,tvg_name,url,key,position,number,catchup_source,catchup_days,enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1))",
+                    params![account, p.name, p.name, p.group, p.logo, p.tvg_id, p.tvg_name, p.url, p.key, next, p.number, p.catchup, p.catchup_days, p.group],
+                )
+                .unwrap();
+                seen.push(tx.last_insert_rowid());
+                next += 1;
+                added += 1;
+            }
+        }
+        let existing: Vec<i64> = {
+            let mut st = tx.prepare("SELECT id FROM channels WHERE account_id=?").unwrap();
+            st.query_map([account], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        let mut removed = 0;
+        for id in existing {
+            if !seen.contains(&id) {
+                tx.execute("DELETE FROM channels WHERE id=?", [id]).unwrap();
+                removed += 1;
+            }
+        }
+        tx.execute("UPDATE accounts SET last_refresh=? WHERE id=?", params![now(), account]).unwrap();
+        tx.commit().unwrap();
+        SyncResult { added, updated, removed }
+    }
+
+    pub fn channels(&self) -> Vec<Chan> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare(&format!("SELECT {COLS} FROM channels WHERE merged_into IS NULL ORDER BY position,id")).unwrap();
+        st.query_map([], row).unwrap().flatten().collect()
+    }
+
+    pub fn channel(&self, id: i64) -> Option<Chan> {
+        let c = self.0.lock().unwrap();
+        c.query_row(&format!("SELECT {COLS} FROM channels WHERE id=?"), [id], row).optional().unwrap()
+    }
+
+    pub fn update_channel(&self, id: i64, p: &Patch) -> bool {
+        let c = self.0.lock().unwrap();
+        let mut n = 0;
+        if let Some(v) = &p.name {
+            n += c.execute("UPDATE channels SET name=?,edited_name=1 WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = &p.group {
+            n += c.execute("UPDATE channels SET grp=?,edited_grp=1 WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = &p.logo {
+            n += c.execute("UPDATE channels SET logo=?,edited_logo=1 WHERE id=?", params![v, id]).unwrap();
+        }
+        if let Some(v) = p.number {
+            n += c.execute("UPDATE channels SET number=? WHERE id=?", params![if v <= 0 { None } else { Some(v) }, id]).unwrap();
+        }
+        if let Some(v) = &p.epg_id {
+            let v = v.trim();
+            n += c.execute("UPDATE channels SET epg_id=? WHERE id=?", params![if v.is_empty() { None } else { Some(v) }, id]).unwrap();
+        }
+        if let Some(v) = p.enabled {
+            n += c.execute("UPDATE channels SET enabled=? WHERE id=?", params![v as i64, id]).unwrap();
+        }
+        n > 0 || c.query_row("SELECT 1 FROM channels WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_some()
+    }
+
+    /// Reordena: los ids indicados pasan a ocupar las primeras posiciones, en ese orden.
+    pub fn reorder(&self, ids: &[i64]) {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction().unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE channels SET position=? WHERE id=?", params![i as i64, id]).unwrap();
+        }
+        let rest = ids.len() as i64;
+        tx.execute("UPDATE channels SET position=position+? WHERE id NOT IN (SELECT value FROM json_each(?))", params![rest, serde_json::to_string(ids).unwrap()]).unwrap();
+        tx.commit().unwrap();
+    }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    pub admin: bool,
+    #[serde(skip)]
+    pub hash: String,
+    #[serde(skip)]
+    pub api_token: String,
+}
+
+fn urow(r: &rusqlite::Row) -> rusqlite::Result<User> {
+    Ok(User { id: r.get(0)?, username: r.get(1)?, hash: r.get(2)?, admin: r.get::<_, i64>(3)? != 0, api_token: r.get(4)? })
+}
+const UCOLS: &str = "id,username,hash,admin,api_token";
+
+impl Db {
+    pub fn user_count(&self) -> i64 {
+        self.0.lock().unwrap().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap()
+    }
+    pub fn create_user(&self, name: &str, hash: &str, admin: bool, api_token: &str) -> Result<i64, String> {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO users(username,hash,admin,api_token) VALUES(?,?,?,?)", params![name, hash, admin as i64, api_token])
+            .map_err(|_| "el usuario ya existe".to_string())?;
+        Ok(c.last_insert_rowid())
+    }
+    fn user_where(&self, cond: &str, v: impl rusqlite::ToSql) -> Option<User> {
+        let c = self.0.lock().unwrap();
+        c.query_row(&format!("SELECT {UCOLS} FROM users WHERE {cond}"), [v], urow).optional().unwrap()
+    }
+    pub fn user_by_name(&self, n: &str) -> Option<User> {
+        self.user_where("username=?", n.to_string())
+    }
+    pub fn user_by_id(&self, id: i64) -> Option<User> {
+        self.user_where("id=?", id)
+    }
+    pub fn user_by_api_token(&self, t: &str) -> Option<User> {
+        self.user_where("api_token=?", t.to_string())
+    }
+    pub fn users(&self) -> Vec<User> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare(&format!("SELECT {UCOLS} FROM users ORDER BY id")).unwrap();
+        st.query_map([], urow).unwrap().flatten().collect()
+    }
+    pub fn delete_user(&self, id: i64) -> bool {
+        self.0.lock().unwrap().execute("DELETE FROM users WHERE id=?", [id]).unwrap() > 0
+    }
+    pub fn set_password(&self, id: i64, hash: &str) -> bool {
+        let c = self.0.lock().unwrap();
+        let n = c.execute("UPDATE users SET hash=? WHERE id=?", params![hash, id]).unwrap();
+        c.execute("DELETE FROM sessions WHERE user_id=?", [id]).unwrap();
+        n > 0
+    }
+    pub fn set_api_token(&self, id: i64, t: &str) -> bool {
+        self.0.lock().unwrap().execute("UPDATE users SET api_token=? WHERE id=?", params![t, id]).unwrap() > 0
+    }
+    pub fn create_session(&self, token_hash: &str, user: i64, ttl_secs: i64) {
+        let c = self.0.lock().unwrap();
+        c.execute("DELETE FROM sessions WHERE expires<?", [now()]).unwrap();
+        c.execute("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)", params![token_hash, user, now() + ttl_secs]).unwrap();
+    }
+    pub fn session_user(&self, token_hash: &str) -> Option<User> {
+        let c = self.0.lock().unwrap();
+        c.query_row(
+            &format!("SELECT u.id,u.username,u.hash,u.admin,u.api_token FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?"),
+            params![token_hash, now()],
+            urow,
+        )
+        .optional()
+        .unwrap()
+    }
+    pub fn delete_session(&self, token_hash: &str) {
+        self.0.lock().unwrap().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash]).unwrap();
+    }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EpgSource {
+    pub id: i64,
+    pub name: String,
+    pub url: Option<String>,
+    pub refresh_hours: i64,
+    pub last_refresh: i64,
+    pub programmes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NowNext {
+    pub now: Option<crate::epg::Prog>,
+    pub next: Option<crate::epg::Prog>,
+}
+
+impl Db {
+    pub fn epg_sources(&self) -> Vec<EpgSource> {
+        let c = self.0.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT e.id,e.name,e.url,e.refresh_hours,e.last_refresh,(SELECT COUNT(*) FROM programmes WHERE source_id=e.id) FROM epg_sources e ORDER BY e.id")
+            .unwrap();
+        st.query_map([], |r| {
+            Ok(EpgSource { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, refresh_hours: r.get(3)?, last_refresh: r.get(4)?, programmes: r.get(5)? })
+        })
+        .unwrap()
+        .flatten()
+        .collect()
+    }
+    pub fn epg_source(&self, id: i64) -> Option<EpgSource> {
+        self.epg_sources().into_iter().find(|s| s.id == id)
+    }
+    pub fn add_epg_source(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO epg_sources(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
+        c.last_insert_rowid()
+    }
+    pub fn delete_epg_source(&self, id: i64) -> bool {
+        self.0.lock().unwrap().execute("DELETE FROM epg_sources WHERE id=?", [id]).unwrap() > 0
+    }
+    /// Sustituye la programación de una fuente; descarta lo que terminó hace más de un día.
+    pub fn replace_programmes(&self, source: i64, progs: &[crate::epg::Prog]) -> usize {
+        self.replace_epg(source, progs, &[])
+    }
+
+    /// Como `replace_programmes`, guardando además los canales que declara la guía.
+    pub fn replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> usize {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction().unwrap();
+        tx.execute("DELETE FROM programmes WHERE source_id=?", [source]).unwrap();
+        tx.execute("DELETE FROM epg_channels WHERE source_id=?", [source]).unwrap();
+        {
+            let mut st = tx.prepare("INSERT INTO epg_channels(source_id,id,name) VALUES(?,?,?)").unwrap();
+            for c in channels {
+                st.execute(params![source, c.id, c.id]).unwrap();
+                for n in c.names.iter().filter(|n| !n.is_empty() && **n != c.id) {
+                    st.execute(params![source, c.id, n]).unwrap();
+                }
+            }
+        }
+        let keep_after = now() - 86400;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare("INSERT INTO programmes(source_id,channel,start,stop,title,desc) VALUES(?,?,?,?,?,?)").unwrap();
+            for p in progs.iter().filter(|p| p.stop > keep_after) {
+                st.execute(params![source, p.channel, p.start, p.stop, p.title, p.desc]).unwrap();
+                n += 1;
+            }
+        }
+        tx.execute("UPDATE epg_sources SET last_refresh=? WHERE id=?", params![now(), source]).unwrap();
+        tx.commit().unwrap();
+        n
+    }
+    fn prog_row(r: &rusqlite::Row) -> rusqlite::Result<crate::epg::Prog> {
+        Ok(crate::epg::Prog { channel: r.get(0)?, start: r.get(1)?, stop: r.get(2)?, title: r.get(3)?, desc: r.get(4)? })
+    }
+    /// Programa actual y siguiente de cada canal de EPG (clave: id de XMLTV).
+    pub fn now_next(&self, at: i64) -> std::collections::HashMap<String, NowNext> {
+        let c = self.0.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE stop>? AND start<? ORDER BY channel,start")
+            .unwrap();
+        let mut map: std::collections::HashMap<String, NowNext> = std::collections::HashMap::new();
+        for p in st.query_map(params![at, at + 12 * 3600], Self::prog_row).unwrap().flatten() {
+            let e = map.entry(p.channel.clone()).or_insert(NowNext { now: None, next: None });
+            if e.now.is_none() && p.start <= at {
+                e.now = Some(p);
+            } else if e.next.is_none() && p.start > at {
+                e.next = Some(p);
+            }
+        }
+        map
+    }
+    /// Programas de varios canales de EPG en una ventana de tiempo.
+    pub fn programmes_between(&self, from: i64, to: i64) -> Vec<crate::epg::Prog> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE stop>? AND start<? ORDER BY channel,start").unwrap();
+        st.query_map(params![from, to], Self::prog_row).unwrap().flatten().collect()
+    }
+    pub fn programmes_for(&self, epg_id: &str, from: i64, to: i64) -> Vec<crate::epg::Prog> {
+        let c = self.0.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE channel=? AND stop>? AND start<? ORDER BY start")
+            .unwrap();
+        st.query_map(params![epg_id, from, to], Self::prog_row).unwrap().flatten().collect()
+    }
+}
+
+impl Chan {
+    /// Clave de EPG efectiva: la manual si existe, si no el `tvg-id` de la lista.
+    pub fn epg_key(&self) -> Option<&str> {
+        self.epg_id.as_deref().filter(|s| !s.is_empty()).or(Some(self.tvg_id.as_str()).filter(|s| !s.is_empty()))
+    }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Recording {
+    pub id: i64,
+    pub channel_id: i64,
+    pub channel_name: String,
+    pub title: String,
+    pub start: i64,
+    pub stop: i64,
+    /// scheduled | recording | done | failed | missed | stopped
+    pub status: String,
+    pub file: Option<String>,
+    pub size: i64,
+    pub error: Option<String>,
+}
+
+fn rrow(r: &rusqlite::Row) -> rusqlite::Result<Recording> {
+    Ok(Recording { id: r.get(0)?, channel_id: r.get(1)?, channel_name: r.get(2)?, title: r.get(3)?, start: r.get(4)?, stop: r.get(5)?, status: r.get(6)?, file: r.get(7)?, size: r.get(8)?, error: r.get(9)? })
+}
+const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,size,error";
+
+impl Db {
+    pub fn add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> i64 {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop) VALUES(?,?,?,?,?)", params![ch.id, ch.name, title, start, stop]).unwrap();
+        c.last_insert_rowid()
+    }
+    pub fn recordings(&self) -> Vec<Recording> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare(&format!("SELECT {RCOLS} FROM recordings ORDER BY start DESC,id DESC")).unwrap();
+        st.query_map([], rrow).unwrap().flatten().collect()
+    }
+    pub fn recording(&self, id: i64) -> Option<Recording> {
+        let c = self.0.lock().unwrap();
+        c.query_row(&format!("SELECT {RCOLS} FROM recordings WHERE id=?"), [id], rrow).optional().unwrap()
+    }
+    pub fn finish_recording(&self, id: i64, status: &str, file: Option<&str>, size: i64, error: Option<&str>) {
+        self.0.lock().unwrap().execute("UPDATE recordings SET status=?,file=COALESCE(?,file),size=?,error=? WHERE id=?", params![status, file, size, error, id]).unwrap();
+    }
+    /// Pasa a «recording» solo si seguía programada (evita dobles arranques).
+    pub fn claim_recording(&self, id: i64, file: &str) -> bool {
+        self.0.lock().unwrap().execute("UPDATE recordings SET status='recording',file=? WHERE id=? AND status='scheduled'", params![file, id]).unwrap() > 0
+    }
+    pub fn due_recordings(&self, at: i64) -> Vec<Recording> {
+        self.recordings().into_iter().filter(|r| r.status == "scheduled" && r.start <= at && r.stop > at).collect()
+    }
+    /// Programadas cuyo final ya pasó → «missed»; en curso al arrancar → «failed».
+    pub fn sweep_recordings(&self, at: i64, startup: bool) {
+        let c = self.0.lock().unwrap();
+        c.execute("UPDATE recordings SET status='missed' WHERE status='scheduled' AND stop<=?", [at]).unwrap();
+        if startup {
+            c.execute("UPDATE recordings SET status='failed',error='interrumpida por un reinicio' WHERE status='recording'", []).unwrap();
+        }
+    }
+    pub fn delete_recording(&self, id: i64) -> Option<Recording> {
+        let r = self.recording(id)?;
+        self.0.lock().unwrap().execute("DELETE FROM recordings WHERE id=?", [id]).unwrap();
+        Some(r)
+    }
+}
+
+
+impl Db {
+    /// Copia consistente de toda la base de datos en `path` (que no debe existir).
+    pub fn backup_to(&self, path: &Path) -> rusqlite::Result<()> {
+        self.0.lock().unwrap().execute("VACUUM INTO ?", [path.to_string_lossy().as_ref()]).map(|_| ())
+    }
+
+    /// Sustituye el contenido por el de una copia, tras comprobar que es válida.
+    pub fn restore_from(&self, path: &Path) -> Result<(), String> {
+        let src = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("no es una base de datos válida: {e}"))?;
+        let ok: String = src.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| format!("copia dañada: {e}"))?;
+        if ok != "ok" {
+            return Err(format!("copia dañada: {ok}"));
+        }
+        for t in ["accounts", "channels", "users", "sessions"] {
+            let n: i64 = src.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", [t], |r| r.get(0)).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err(format!("no parece una copia de Jineterr (falta la tabla {t})"));
+            }
+        }
+        let mut dst = self.0.lock().unwrap();
+        let b = rusqlite::backup::Backup::new(&src, &mut dst).map_err(|e| e.to_string())?;
+        b.run_to_completion(256, std::time::Duration::ZERO, None).map_err(|e| e.to_string())?;
+        drop(b);
+        // Una copia antigua puede no tener columnas añadidas después.
+        let _ = dst.execute("ALTER TABLE channels ADD COLUMN epg_id TEXT", []);
+        Ok(())
+    }
+}
+
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct AutoMap {
+    pub matched: usize,
+    pub already: usize,
+    /// Enlaces por semejanza (no exactos): «canal → id de guía», para revisarlos.
+    pub approx: Vec<String>,
+    pub unmatched: Vec<String>,
+}
+
+impl Db {
+    /// Enlaza con la guía los canales sin `epg_id`: primero por coincidencia exacta con un id de la guía
+    /// (tvg-id, tvg-name o nombre) y, si no, por nombre normalizado. No toca los ya enlazados a mano.
+    pub fn automap(&self) -> AutoMap {
+        let entries: Vec<(String, String)> = {
+            let c = self.0.lock().unwrap();
+            let mut st = c.prepare("SELECT id,name FROM epg_channels ORDER BY source_id,rowid").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect()
+        };
+        let ids: std::collections::HashSet<&str> = entries.iter().map(|(i, _)| i.as_str()).collect();
+        let mut by_norm: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+        for (id, _) in &entries {
+            by_norm.entry(crate::epg::norm_name(id)).or_insert(id);
+        }
+        for (id, name) in &entries {
+            by_norm.entry(crate::epg::norm_name(name)).or_insert(id);
+        }
+        let mut out = AutoMap { matched: 0, already: 0, approx: Vec::new(), unmatched: Vec::new() };
+        for ch in self.channels().into_iter().filter(|c| c.epg_id.as_deref().is_none_or(str::is_empty)) {
+            if ids.contains(ch.tvg_id.as_str()) && !ch.tvg_id.is_empty() {
+                out.already += 1;
+                continue;
+            }
+            let cands = [ch.tvg_id.as_str(), ch.tvg_name.as_str(), ch.name.as_str()];
+            let found = cands
+                .iter()
+                .filter(|c| !c.is_empty())
+                .find_map(|c| ids.get(c).copied())
+                .or_else(|| cands.iter().filter(|c| !c.is_empty()).find_map(|c| by_norm.get(&crate::epg::norm_name(c)).copied()));
+            let mut approx = false;
+            let found = found.or_else(|| {
+                // Semejanza prudente: nombre contenido en exactamente un canal de la guía (o al revés), 5+ letras.
+                let mut hit: std::collections::BTreeSet<&str> = Default::default();
+                for c in cands.iter().filter(|c| !c.is_empty()) {
+                    let nc = crate::epg::norm_name(c);
+                    if nc.len() < 5 {
+                        continue;
+                    }
+                    for (k, id) in &by_norm {
+                        if k.len() >= 5 && (k.contains(&nc) || nc.contains(k.as_str())) {
+                            hit.insert(id);
+                        }
+                    }
+                    if !hit.is_empty() {
+                        break;
+                    }
+                }
+                (hit.len() == 1).then(|| {
+                    approx = true;
+                    *hit.iter().next().unwrap()
+                })
+            });
+            match found {
+                Some(id) => {
+                    self.0.lock().unwrap().execute("UPDATE channels SET epg_id=? WHERE id=?", params![id, ch.id]).unwrap();
+                    out.matched += 1;
+                    if approx {
+                        out.approx.push(format!("{} → {}", ch.name, id));
+                    }
+                }
+                None => out.unmatched.push(ch.name),
+            }
+        }
+        out
+    }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceInfo {
+    /// Id de la fila en `channel_sources` (solo las manuales se pueden borrar).
+    pub id: Option<i64>,
+    /// primary | merged | manual
+    pub kind: &'static str,
+    pub label: String,
+    pub host: String,
+    pub has_key: bool,
+    #[serde(skip)]
+    pub url: String,
+    #[serde(skip)]
+    pub key: Option<String>,
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("").to_string()
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct MergeResult {
+    pub merged: usize,
+    pub groups: Vec<String>,
+}
+
+impl Db {
+    /// Fuentes del canal por orden de prioridad: la principal, los duplicados fusionados y las manuales.
+    pub fn sources(&self, channel: i64) -> Vec<SourceInfo> {
+        let Some(ch) = self.channel(channel) else { return Vec::new() };
+        let c = self.0.lock().unwrap();
+        let mk = |id, kind, label: String, url: String, key: Option<String>| SourceInfo { id, kind, label, host: host_of(&url), has_key: key.is_some(), url, key };
+        let mut out = vec![mk(None, "primary", "Principal".into(), ch.url.clone(), ch.key.clone())];
+        let mut st = c.prepare("SELECT name,url,key FROM channels WHERE merged_into=? ORDER BY position,id").unwrap();
+        for (n, u, k) in st.query_map([channel], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).unwrap().flatten() {
+            out.push(mk(None, "merged", format!("Fusionado: {n}"), u, k));
+        }
+        let mut st = c.prepare("SELECT id,label,url,key FROM channel_sources WHERE channel_id=? ORDER BY id").unwrap();
+        for (i, l, u, k) in st.query_map([channel], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))).unwrap().flatten() {
+            out.push(mk(Some(i), "manual", if l.is_empty() { "Alternativa".into() } else { l }, u, k));
+        }
+        out
+    }
+
+    /// Fuentes que se pueden servir por el proxy (las que llevan clave ClearKey).
+    pub fn proxy_sources(&self, channel: i64) -> Vec<crate::hub::Src> {
+        self.sources(channel).into_iter().filter_map(|s| Some(crate::hub::Src { url: s.url, key: s.key? })).collect()
+    }
+
+    pub fn add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> Option<i64> {
+        self.channel(channel)?;
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO channel_sources(channel_id,url,key,label) VALUES(?,?,?,?)", params![channel, url, key.filter(|k| !k.is_empty()), label]).unwrap();
+        Some(c.last_insert_rowid())
+    }
+
+    pub fn delete_source(&self, id: i64) -> bool {
+        self.0.lock().unwrap().execute("DELETE FROM channel_sources WHERE id=?", [id]).unwrap() > 0
+    }
+
+    /// Intercambia la fuente manual con la principal del canal.
+    pub fn promote_source(&self, id: i64) -> bool {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction().unwrap();
+        let row: Option<(i64, String, Option<String>)> = tx.query_row("SELECT channel_id,url,key FROM channel_sources WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().unwrap();
+        let Some((ch, url, key)) = row else { return false };
+        let (ou, ok): (String, Option<String>) = tx.query_row("SELECT url,key FROM channels WHERE id=?", [ch], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        tx.execute("UPDATE channels SET url=?,key=? WHERE id=?", params![url, key, ch]).unwrap();
+        tx.execute("UPDATE channel_sources SET url=?,key=? WHERE id=?", params![ou, ok, id]).unwrap();
+        tx.commit().unwrap();
+        true
+    }
+
+    /// Agrupa canales habilitados con el mismo nombre normalizado: el primero queda como principal
+    /// y los demás pasan a ser fuentes alternativas (siguen existiendo, ocultos, para que los refrescos los mantengan).
+    pub fn merge_duplicates(&self) -> MergeResult {
+        let mut groups: std::collections::BTreeMap<String, Vec<Chan>> = Default::default();
+        for ch in self.channels().into_iter().filter(|c| c.enabled) {
+            let k = crate::epg::norm_name(&ch.name);
+            if !k.is_empty() {
+                groups.entry(k).or_default().push(ch);
+            }
+        }
+        let mut out = MergeResult { merged: 0, groups: Vec::new() };
+        let c = self.0.lock().unwrap();
+        for (_, mut g) in groups {
+            if g.len() < 2 {
+                continue;
+            }
+            g.sort_by_key(|c| (c.position, c.id));
+            for d in &g[1..] {
+                c.execute("UPDATE channels SET merged_into=? WHERE id=?", params![g[0].id, d.id]).unwrap();
+                out.merged += 1;
+            }
+            out.groups.push(format!("{} ({} fuentes)", g[0].name, g.len()));
+        }
+        out
+    }
+
+    pub fn unmerge(&self, channel: i64) -> usize {
+        self.0.lock().unwrap().execute("UPDATE channels SET merged_into=NULL WHERE merged_into=?", [channel]).unwrap()
+    }
+}
+
+
+impl Db {
+    pub fn get_setting(&self, key: &str) -> Option<String> {
+        self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?", [key], |r| r.get(0)).optional().unwrap()
+    }
+    pub fn set_setting(&self, key: &str, value: &str) {
+        self.0.lock().unwrap().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).unwrap();
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct GroupInfo {
+    pub name: String,
+    pub total: i64,
+    pub enabled: i64,
+}
+
+impl Db {
+    pub fn groups(&self) -> Vec<GroupInfo> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare("SELECT grp,COUNT(*),COALESCE(SUM(enabled),0) FROM channels WHERE merged_into IS NULL GROUP BY grp ORDER BY grp COLLATE NOCASE").unwrap();
+        st.query_map([], |r| Ok(GroupInfo { name: r.get(0)?, total: r.get(1)?, enabled: r.get(2)? })).unwrap().flatten().collect()
+    }
+
+    /// Activa o desactiva un grupo entero. La regla se recuerda: los canales nuevos de ese grupo
+    /// que lleguen en futuras importaciones nacen con ese estado.
+    pub fn set_group(&self, group: &str, enabled: bool) -> usize {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT INTO group_rules(grp,enabled) VALUES(?,?) ON CONFLICT(grp) DO UPDATE SET enabled=excluded.enabled", params![group, enabled as i64]).unwrap();
+        c.execute("UPDATE channels SET enabled=? WHERE grp=? AND merged_into IS NULL", params![enabled as i64, group]).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ch(n: &str, u: &str) -> Channel {
+        Channel { name: n.into(), group: "G".into(), logo: String::new(), tvg_id: String::new(), tvg_name: String::new(), number: None, catchup: None, catchup_days: None, url: u.into(), key: None }
+    }
+    #[test]
+    fn sync_keeps_edits_and_removes() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        assert_eq!(db.sync_account(a, &[ch("uno", "http://1"), ch("dos", "http://2")]), SyncResult { added: 2, updated: 0, removed: 0 });
+        let id = db.channels()[0].id;
+        assert!(db.update_channel(id, &Patch { name: Some("Mi Uno".into()), number: Some(7), enabled: Some(false), ..Default::default() }));
+        let r = db.sync_account(a, &[ch("uno", "http://1"), ch("tres", "http://3")]);
+        assert_eq!(r, SyncResult { added: 1, updated: 1, removed: 1 });
+        let cs = db.channels();
+        assert_eq!(cs.len(), 2);
+        let c = db.channel(id).unwrap();
+        assert_eq!((c.name.as_str(), c.number, c.enabled), ("Mi Uno", Some(7), false));
+    }
+    #[test]
+    fn epg_now_next() {
+        use crate::epg::Prog;
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let src = db.add_epg_source("E", None, 0);
+        let t = now();
+        let p = |s: i64, e: i64, n: &str| Prog { channel: "a.es".into(), start: t + s, stop: t + e, title: n.into(), desc: String::new() };
+        let n = db.replace_programmes(src, &[p(-3600, -60, "pasado"), p(-60, 600, "ahora"), p(600, 1200, "luego"), p(1200, 1800, "mas tarde"), p(-3 * 86400, -2 * 86400, "viejo")]);
+        assert_eq!(n, 4);
+        let m = db.now_next(t);
+        let nn = &m["a.es"];
+        assert_eq!(nn.now.as_ref().unwrap().title, "ahora");
+        assert_eq!(nn.next.as_ref().unwrap().title, "luego");
+        assert_eq!(db.programmes_for("a.es", t, t + 7200).len(), 3);
+        assert!(db.delete_epg_source(src));
+        assert!(db.now_next(t).is_empty());
+    }
+    #[test]
+    fn automap_by_name() {
+        use crate::epg::EpgChannel;
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        let mk = |n: &str, tn: &str, tid: &str| Channel { tvg_name: tn.into(), tvg_id: tid.into(), ..ch(n, &format!("u-{n}")) };
+        db.sync_account(a, &[mk("LA 1 HD", "La 1 HD", ""), mk("ANTENA 3 HD", "", ""), mk("Cañón TV", "", ""), mk("Sin guia", "", ""), mk("VE PLUS", "", ""), mk("GOL", "", ""), mk("x", "", "ya.es"), mk("Manual", "", "")]);
+        let m = db.channels().into_iter().find(|c| c.name == "Manual").unwrap();
+        db.update_channel(m.id, &Patch { epg_id: Some("elegido".into()), ..Default::default() });
+        let src = db.add_epg_source("E", None, 0);
+        let e = |id: &str, n: &[&str]| EpgChannel { id: id.into(), names: n.iter().map(|x| x.to_string()).collect() };
+        db.replace_epg(src, &[], &[e("La 1 HD", &["La 1"]), e("Antena 3 HD", &["Antena 3"]), e("c1", &["Canon TV"]), e("ya.es", &[]), e("manual", &[]), e("VE PLUS TV", &[]), e("Golf Channel", &[])]);
+        let r = db.automap();
+        assert_eq!((r.matched, r.already), (4, 1));
+        assert_eq!(r.approx, vec!["VE PLUS → VE PLUS TV".to_string()]);
+        assert_eq!(r.unmatched, vec!["Sin guia".to_string(), "GOL".to_string()]);
+        let by = |n: &str| db.channels().into_iter().find(|c| c.name == n).unwrap().epg_id;
+        assert_eq!(by("LA 1 HD").as_deref(), Some("La 1 HD"));
+        assert_eq!(by("ANTENA 3 HD").as_deref(), Some("Antena 3 HD"));
+        assert_eq!(by("Cañón TV").as_deref(), Some("c1"));
+        assert_eq!(by("Manual").as_deref(), Some("elegido"), "no pisa lo manual");
+        assert_eq!(db.automap().matched, 0, "idempotente");
+    }
+    #[test]
+    fn sources_and_merge() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        let b = db.add_account("B", None, 0);
+        let mut k = ch("La 1 HD", "http://a/1");
+        k.key = Some("k1".into());
+        db.sync_account(a, &[k, ch("Otro", "http://a/2")]);
+        db.sync_account(b, &[ch("LA 1", "http://b/1"), ch("Solo B", "http://b/3")]);
+        assert_eq!(db.channels().len(), 4);
+        let r = db.merge_duplicates();
+        assert_eq!(r.merged, 1);
+        assert_eq!(r.groups, vec!["La 1 HD (2 fuentes)".to_string()]);
+        let vis = db.channels();
+        assert_eq!(vis.len(), 3, "el duplicado queda oculto");
+        let main = vis.iter().find(|c| c.name == "La 1 HD").unwrap();
+        assert_eq!(main.extra_sources, 1);
+        let s = db.sources(main.id);
+        assert_eq!(s.iter().map(|x| x.kind).collect::<Vec<_>>(), ["primary", "merged"]);
+        assert!(s[0].has_key && !s[1].has_key);
+        let m = db.add_source(main.id, "http://c/1", Some("kk"), "Respaldo").unwrap();
+        assert_eq!(db.sources(main.id).len(), 3);
+        assert!(db.promote_source(m));
+        let s = db.sources(main.id);
+        assert_eq!((s[0].url.as_str(), s[2].url.as_str()), ("http://c/1", "http://a/1"));
+        assert!(db.delete_source(m) && db.sources(main.id).len() == 2);
+        // un refresco de la cuenta B mantiene el duplicado oculto
+        db.sync_account(b, &[ch("LA 1", "http://b/1"), ch("Solo B", "http://b/3")]);
+        assert_eq!(db.channels().len(), 3);
+        assert_eq!(db.unmerge(main.id), 1);
+        assert_eq!(db.channels().len(), 4);
+    }
+    #[test]
+    fn group_rules_survive_imports() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        let g = |n: &str, grp: &str, u: &str| Channel { group: grp.into(), ..ch(n, u) };
+        db.sync_account(a, &[g("c1", "Cine", "u1"), g("c2", "Cine", "u2"), g("n1", "Noticias", "u3")]);
+        assert_eq!(db.groups(), vec![GroupInfo { name: "Cine".into(), total: 2, enabled: 2 }, GroupInfo { name: "Noticias".into(), total: 1, enabled: 1 }]);
+        assert_eq!(db.set_group("Cine", false), 2);
+        assert_eq!(db.groups()[0].enabled, 0);
+        // llega un canal nuevo de un grupo desactivado y otro de un grupo sin regla
+        db.sync_account(a, &[g("c1", "Cine", "u1"), g("c2", "Cine", "u2"), g("c3", "Cine", "u4"), g("n1", "Noticias", "u3"), g("d1", "Deportes", "u5")]);
+        let by = |n: &str| db.channels().into_iter().find(|c| c.name == n).unwrap().enabled;
+        assert!(!by("c3"), "nace desactivado por la regla del grupo");
+        assert!(by("d1") && by("n1"));
+        assert_eq!(db.set_group("Cine", true), 3);
+        assert!(by("c3"));
+    }
+    #[test]
+    fn recordings_lifecycle() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        db.sync_account(a, &[ch("a", "u1")]);
+        let c = db.channels()[0].clone();
+        let t = now();
+        let past = db.add_recording(&c, "pasada", t - 7200, t - 3600);
+        let due = db.add_recording(&c, "ahora", t - 10, t + 600);
+        let later = db.add_recording(&c, "luego", t + 3600, t + 7200);
+        db.sweep_recordings(t, false);
+        assert_eq!(db.recording(past).unwrap().status, "missed");
+        assert_eq!(db.due_recordings(t).iter().map(|r| r.id).collect::<Vec<_>>(), vec![due]);
+        assert!(db.claim_recording(due, "f.ts"));
+        assert!(!db.claim_recording(due, "f.ts"), "no se reclama dos veces");
+        db.sweep_recordings(t, true);
+        assert_eq!(db.recording(due).unwrap().status, "failed");
+        assert_eq!(db.recording(later).unwrap().status, "scheduled");
+        assert!(db.delete_recording(later).is_some() && db.delete_recording(later).is_none());
+    }
+    #[test]
+    fn backup_and_restore() {
+        let dir = std::env::temp_dir().join(format!("ck-bk-{}", now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("a.db")).unwrap();
+        let a = db.add_account("A", None, 0);
+        db.sync_account(a, &[ch("uno", "u1"), ch("dos", "u2")]);
+        db.create_user("admin", "h", true, "tok").unwrap();
+        let bk = dir.join("copia.db");
+        db.backup_to(&bk).unwrap();
+        db.delete_account(a);
+        assert!(db.channels().is_empty());
+        db.restore_from(&bk).unwrap();
+        assert_eq!(db.channels().len(), 2);
+        assert!(db.user_by_name("admin").is_some());
+        std::fs::write(dir.join("basura.db"), b"esto no es sqlite").unwrap();
+        assert!(db.restore_from(&dir.join("basura.db")).is_err());
+        let vacia = Connection::open(dir.join("vacia.db")).unwrap();
+        vacia.execute("CREATE TABLE x(a)", []).unwrap();
+        drop(vacia);
+        assert!(db.restore_from(&dir.join("vacia.db")).unwrap_err().contains("Jineterr"));
+        assert_eq!(db.channels().len(), 2, "un restore fallido no toca los datos");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn reorder_and_cascade() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.add_account("A", None, 0);
+        db.sync_account(a, &[ch("a", "u1"), ch("b", "u2"), ch("c", "u3")]);
+        let ids: Vec<i64> = db.channels().iter().map(|c| c.id).collect();
+        db.reorder(&[ids[2], ids[0]]);
+        let names: Vec<String> = db.channels().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["c", "a", "b"]);
+        assert!(db.delete_account(a));
+        assert!(db.channels().is_empty());
+    }
+}

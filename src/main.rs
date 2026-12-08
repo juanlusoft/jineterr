@@ -1,0 +1,1443 @@
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Extension, Path, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, patch, post},
+};
+use jineterr::{
+    clearkey::split_key,
+    auth,
+    db::{Account, Chan, Db, NowNext, Patch, SyncResult, User, EpgSource, now},
+    epg,
+    hub::{Hub, SessionInfo},
+    recorder::Recorder,
+    m3u::parse_m3u,
+    stream,
+};
+use serde::Deserialize;
+use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::{Arc, Mutex}};
+
+#[derive(Clone)]
+struct App {
+    db: Arc<Db>,
+    attempts: Arc<Mutex<HashMap<String, (u32, i64)>>>,
+    hub: Arc<Hub>,
+    rec: Arc<Recorder>,
+    data: PathBuf,
+    hdhr_udp: Arc<std::sync::atomic::AtomicBool>,
+}
+
+type ApiErr = (StatusCode, String);
+
+const UI: &str = include_str!("../static/index.html");
+
+async fn ui() -> Html<&'static str> {
+    Html(UI)
+}
+
+
+fn admin(u: &User) -> Result<(), ApiErr> {
+    if u.admin { Ok(()) } else { Err((StatusCode::FORBIDDEN, "solo para administradores".into())) }
+}
+
+fn cookie_token(h: &HeaderMap) -> Option<String> {
+    let c = h.get(header::COOKIE)?.to_str().ok()?;
+    c.split(';').find_map(|p| p.trim().strip_prefix("ck_session=").map(str::to_string))
+}
+
+fn bearer(h: &HeaderMap) -> Option<String> {
+    h.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::to_string)
+}
+
+fn query_token(req: &Request) -> Option<String> {
+    req.uri().query()?.split('&').find_map(|p| p.strip_prefix("token=").map(str::to_string))
+}
+
+fn lookup(a: &App, t: &str) -> Option<User> {
+    a.db.session_user(&auth::token_hash(t)).or_else(|| a.db.user_by_api_token(t))
+}
+
+async fn require_auth(State(a): State<App>, mut req: Request, next: Next) -> Response {
+    let user = [cookie_token(req.headers()), bearer(req.headers()), query_token(&req)]
+        .into_iter()
+        .flatten()
+        .find_map(|t| lookup(&a, &t));
+    // HDHomeRun «abierto»: un token propio vale solo para ver canales y leer la guía, nunca para la API.
+    let user = user.or_else(|| {
+        // Streams y guía: lo único que necesita un cliente HDHomeRun como Plex.
+        if !(req.uri().path().starts_with("/stream/") || req.uri().path() == "/xmltv.xml") {
+            return None;
+        }
+        let cfg = hdhr_cfg(&a);
+        (cfg.open && query_token(&req).as_deref() == Some(cfg.token.as_str()))
+            .then(|| User { id: 0, username: "hdhr".into(), admin: false, hash: String::new(), api_token: String::new() })
+    });
+    match user {
+        Some(u) => {
+            req.extensions_mut().insert(u);
+            next.run(req).await
+        }
+        None => (StatusCode::UNAUTHORIZED, "no autenticado").into_response(),
+    }
+}
+
+struct HdhrCfg {
+    /// Tipo de fuente que se declara a Plex: «Antenna» (guía por país y código postal) o «Cable».
+    source: String,
+    open: bool,
+    token: String,
+    id: u32,
+}
+
+/// Configuración de HDHomeRun; el identificador y el token se generan la primera vez.
+fn hdhr_cfg(a: &App) -> HdhrCfg {
+    let id = match a.db.get_setting("hdhr_id").and_then(|v| u32::from_str_radix(&v, 16).ok()).filter(|i| jineterr::hdhr::device_id_valid(*i)) {
+        Some(i) => i,
+        None => {
+            let i = jineterr::hdhr::make_device_id(u32::from_str_radix(&auth::random_token()[..8], 16).unwrap());
+            a.db.set_setting("hdhr_id", &format!("{i:08X}"));
+            i
+        }
+    };
+    let token = a.db.get_setting("hdhr_token").unwrap_or_else(|| {
+        let t = auth::random_token();
+        a.db.set_setting("hdhr_token", &t);
+        t
+    });
+    let source = a.db.get_setting("hdhr_source").filter(|v| v == "Cable").unwrap_or_else(|| "Antenna".into());
+    HdhrCfg { source, open: a.db.get_setting("hdhr_open").as_deref() == Some("1"), token, id }
+}
+
+fn session_response(a: &App, u: &User, h: &HeaderMap) -> Response {
+    let t = auth::random_token();
+    a.db.create_session(&auth::token_hash(&t), u.id, 30 * 86400);
+    (
+        [(header::SET_COOKIE, format!("ck_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{}", if is_https(h) { "; Secure" } else { "" }))],
+        Json(serde_json::json!({ "username": u.username, "admin": u.admin })),
+    )
+        .into_response()
+}
+
+async fn status(State(a): State<App>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "setup_needed": a.db.user_count() == 0 }))
+}
+
+#[derive(Deserialize)]
+struct Cred {
+    username: String,
+    password: String,
+}
+
+async fn setup(State(a): State<App>, h: HeaderMap, Json(c): Json<Cred>) -> Result<Response, ApiErr> {
+    if a.db.user_count() > 0 {
+        return Err((StatusCode::CONFLICT, "ya hay usuarios configurados".into()));
+    }
+    check_new(&c.username, &c.password)?;
+    let id = a.db.create_user(&c.username, &auth::hash_password(&c.password), true, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    Ok(session_response(&a, &a.db.user_by_id(id).unwrap(), &h))
+}
+
+fn check_new(user: &str, pw: &str) -> Result<(), ApiErr> {
+    if !auth::valid_username(user) {
+        return Err((StatusCode::BAD_REQUEST, "usuario no válido (letras, números, . _ - @)".into()));
+    }
+    if !auth::valid_password(pw) {
+        return Err((StatusCode::BAD_REQUEST, "la contraseña debe tener al menos 6 caracteres".into()));
+    }
+    Ok(())
+}
+
+async fn login(State(a): State<App>, h: HeaderMap, Json(c): Json<Cred>) -> Result<Response, ApiErr> {
+    let key = c.username.to_lowercase();
+    {
+        let mut m = a.attempts.lock().unwrap();
+        let e = m.entry(key.clone()).or_insert((0, now()));
+        if now() - e.1 > 300 {
+            *e = (0, now());
+        }
+        if e.0 >= 10 {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "demasiados intentos, espera unos minutos".into()));
+        }
+    }
+    let ok = a.db.user_by_name(&c.username).filter(|u| auth::verify_password(&c.password, &u.hash));
+    match ok {
+        Some(u) => {
+            a.attempts.lock().unwrap().remove(&key);
+            Ok(session_response(&a, &u, &h))
+        }
+        None => {
+            a.attempts.lock().unwrap().entry(key).or_insert((0, now())).0 += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            Err((StatusCode::UNAUTHORIZED, "usuario o contraseña incorrectos".into()))
+        }
+    }
+}
+
+async fn logout(State(a): State<App>, h: HeaderMap) -> Response {
+    if let Some(t) = cookie_token(&h) {
+        a.db.delete_session(&auth::token_hash(&t));
+    }
+    ([(header::SET_COOKIE, format!("ck_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}", if is_https(&h) { "; Secure" } else { "" }))], StatusCode::NO_CONTENT).into_response()
+}
+
+async fn me(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "id": u.id, "username": u.username, "admin": u.admin, "api_token": u.api_token, "timeshift_minutes": a.hub.timeshift_window() / 60 }))
+}
+
+async fn regen_token(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_json::Value> {
+    let t = auth::random_token();
+    a.db.set_api_token(u.id, &t);
+    Json(serde_json::json!({ "api_token": t }))
+}
+
+#[derive(Deserialize)]
+struct PwChange {
+    old: String,
+    new: String,
+}
+
+async fn change_password(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<PwChange>) -> Result<StatusCode, ApiErr> {
+    if !auth::verify_password(&b.old, &u.hash) {
+        return Err((StatusCode::UNAUTHORIZED, "contraseña actual incorrecta".into()));
+    }
+    check_new(&u.username, &b.new)?;
+    a.db.set_password(u.id, &auth::hash_password(&b.new));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_users(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<Vec<User>>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(a.db.users()))
+}
+
+#[derive(Deserialize)]
+struct NewUser {
+    username: String,
+    password: String,
+    #[serde(default)]
+    admin: bool,
+}
+
+async fn add_user(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewUser>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    check_new(&b.username, &b.password)?;
+    let id = a.db.create_user(&b.username, &auth::hash_password(&b.password), b.admin, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
+async fn delete_user(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    if id == u.id {
+        return Err((StatusCode::BAD_REQUEST, "no puedes borrarte a ti mismo".into()));
+    }
+    Ok(if a.db.delete_user(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+#[derive(Deserialize)]
+struct NewPw {
+    password: String,
+}
+
+async fn reset_password(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(b): Json<NewPw>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    check_new("x", &b.password)?;
+    Ok(if a.db.set_password(id, &auth::hash_password(&b.password)) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+async fn fetch_epg(url: &str) -> Result<Vec<u8>, ApiErr> {
+    let b = async { stream::client_long().get(url).send().await?.error_for_status()?.bytes().await }
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(b.to_vec())
+}
+
+async fn import_epg(a: &App, id: i64, raw: Vec<u8>) -> Result<usize, ApiErr> {
+    let progs = tokio::task::spawn_blocking(move || epg::maybe_gunzip(raw).and_then(|b| epg::parse_xmltv_full(&b)))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if progs.progs.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "el XMLTV no contiene programas".into()));
+    }
+    let db = a.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let n = db.replace_epg(id, &progs.progs, &progs.channels);
+        db.automap(); // solo rellena canales sin enlazar
+        n
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn automap(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<jineterr::db::AutoMap>, ApiErr> {
+    admin(&u)?;
+    let db = a.db.clone();
+    Ok(Json(tokio::task::spawn_blocking(move || db.automap()).await.unwrap()))
+}
+
+async fn epg_sources(State(a): State<App>) -> Json<Vec<EpgSource>> {
+    Json(a.db.epg_sources())
+}
+
+#[derive(Deserialize)]
+struct NewEpg {
+    name: String,
+    url: Option<String>,
+    text: Option<String>,
+    #[serde(default)]
+    refresh_hours: i64,
+}
+
+async fn add_epg_source(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewEpg>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let raw = match (&b.text, &b.url) {
+        (Some(t), _) => t.clone().into_bytes(),
+        (None, Some(u)) => fetch_epg(u).await?,
+        _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
+    };
+    let id = a.db.add_epg_source(&b.name, b.url.as_deref(), b.refresh_hours);
+    match import_epg(&a, id, raw).await {
+        Ok(n) => Ok(Json(serde_json::json!({ "id": id, "programmes": n }))),
+        Err(e) => {
+            a.db.delete_epg_source(id);
+            Err(e)
+        }
+    }
+}
+
+async fn refresh_epg(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let src = a.db.epg_source(id).ok_or((StatusCode::NOT_FOUND, "fuente no encontrada".into()))?;
+    let url = src.url.ok_or((StatusCode::BAD_REQUEST, "la fuente no tiene URL".into()))?;
+    let n = import_epg(&a, id, fetch_epg(&url).await?).await?;
+    Ok(Json(serde_json::json!({ "programmes": n })))
+}
+
+async fn delete_epg_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    if a.db.delete_epg_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+/// Programa actual y siguiente por canal (clave: id de canal).
+async fn epg_now(State(a): State<App>) -> Json<std::collections::HashMap<i64, NowNext>> {
+    let map = a.db.now_next(now());
+    Json(
+        a.db.channels()
+            .iter()
+            .filter_map(|c| Some((c.id, map.get(c.epg_key()?)?.clone())))
+            .collect(),
+    )
+}
+
+#[derive(Deserialize)]
+struct GuideQ {
+    hours: Option<i64>,
+    /// Horas hacia atrás (para catch-up).
+    back: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct GuideAllQ {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct GuideItem {
+    start: i64,
+    stop: i64,
+    title: String,
+    desc: String,
+}
+
+/// Programación de todos los canales visibles en una ventana de tiempo (máx. 24 h): `{ "<id de canal>": [programas] }`.
+async fn guide_all(State(a): State<App>, axum::extract::Query(q): axum::extract::Query<GuideAllQ>) -> Json<std::collections::HashMap<i64, Vec<GuideItem>>> {
+    let from = q.from.unwrap_or_else(|| now() - 3600);
+    let to = q.to.unwrap_or(from + 6 * 3600).min(from + 24 * 3600).max(from + 60);
+    let mut by_key: std::collections::HashMap<String, Vec<GuideItem>> = std::collections::HashMap::new();
+    for p in a.db.programmes_between(from, to) {
+        let desc: String = p.desc.chars().take(400).collect();
+        by_key.entry(p.channel).or_default().push(GuideItem { start: p.start, stop: p.stop, title: p.title, desc });
+    }
+    let mut out = std::collections::HashMap::new();
+    for c in a.db.channels() {
+        if let Some(items) = c.epg_key().and_then(|k| by_key.get(k)) {
+            out.insert(c.id, items.iter().map(|i| GuideItem { start: i.start, stop: i.stop, title: i.title.clone(), desc: i.desc.clone() }).collect());
+        }
+    }
+    Json(out)
+}
+
+async fn guide(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<GuideQ>) -> Result<Json<Vec<epg::Prog>>, ApiErr> {
+    let ch = a.db.channel(id).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let t = now();
+    Ok(Json(ch.epg_key().map(|k| a.db.programmes_for(k, t - q.back.unwrap_or(0).clamp(0, 168) * 3600, t + q.hours.unwrap_or(24).clamp(1, 168) * 3600)).unwrap_or_default()))
+}
+
+async fn list(State(a): State<App>) -> Json<Vec<Chan>> {
+    Json(a.db.channels())
+}
+
+async fn fetch_text(url: &str) -> Result<String, ApiErr> {
+    async { stream::client().get(url).send().await?.error_for_status()?.text().await }
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))
+}
+
+fn sync(a: &App, id: i64, text: &str) -> Result<SyncResult, ApiErr> {
+    let ch = parse_m3u(text);
+    if ch.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "no se encontraron canales en la lista".into()));
+    }
+    Ok(a.db.sync_account(id, &ch))
+}
+
+async fn accounts(State(a): State<App>) -> Json<Vec<Account>> {
+    Json(a.db.accounts())
+}
+
+#[derive(Deserialize)]
+struct NewAccount {
+    name: String,
+    url: Option<String>,
+    text: Option<String>,
+    #[serde(default)]
+    refresh_hours: i64,
+}
+
+async fn add_account(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewAccount>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let text = match (&b.text, &b.url) {
+        (Some(t), _) => t.clone(),
+        (None, Some(u)) => fetch_text(u).await?,
+        _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
+    };
+    if parse_m3u(&text).is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "no se encontraron canales en la lista".into()));
+    }
+    let id = a.db.add_account(&b.name, b.url.as_deref(), b.refresh_hours);
+    let r = sync(&a, id, &text)?;
+    Ok(Json(serde_json::json!({ "id": id, "result": r })))
+}
+
+async fn refresh_account(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<SyncResult>, ApiErr> {
+    admin(&u)?;
+    let acc = a.db.account(id).ok_or((StatusCode::NOT_FOUND, "cuenta no encontrada".into()))?;
+    let url = acc.url.ok_or((StatusCode::BAD_REQUEST, "la cuenta no tiene URL (lista pegada)".into()))?;
+    let text = fetch_text(&url).await?;
+    Ok(Json(sync(&a, id, &text)?))
+}
+
+/// Vuelve a sincronizar una cuenta de texto pegado con un M3U nuevo (cuerpo = el texto).
+async fn resync_text(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, body: String) -> Result<Json<SyncResult>, ApiErr> {
+    admin(&u)?;
+    let acc = a.db.account(id).ok_or((StatusCode::NOT_FOUND, "cuenta no encontrada".into()))?;
+    if acc.url.is_some() {
+        return Err((StatusCode::BAD_REQUEST, "la cuenta tiene URL: usa «Refrescar»".into()));
+    }
+    Ok(Json(sync(&a, id, &body)?))
+}
+
+async fn delete_account(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    if a.db.delete_account(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+async fn patch_channel(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(p): Json<Patch>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    if a.db.update_channel(id, &p) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+async fn reorder(State(a): State<App>, Extension(u): Extension<User>, Json(ids): Json<Vec<i64>>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    a.db.reorder(&ids);
+    StatusCode::NO_CONTENT
+}
+
+/// Compatibilidad: pegar texto crea/actualiza la cuenta «Manual».
+async fn import_text(State(a): State<App>, Extension(u): Extension<User>, body: String) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let id = a.db.accounts().into_iter().find(|x| x.name == "Manual").map(|x| x.id).unwrap_or_else(|| a.db.add_account("Manual", None, 0));
+    let r = sync(&a, id, &body)?;
+    Ok(Json(serde_json::json!({ "channels": r.added + r.updated, "result": r })))
+}
+
+#[derive(Deserialize, Default)]
+struct PlQ {
+    group: Option<String>,
+}
+
+/// ¿La petición original llegó por HTTPS? (lo indica el proxy inverso con X-Forwarded-Proto)
+fn is_https(h: &HeaderMap) -> bool {
+    h.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
+}
+
+/// Base pública para construir URLs: esquema y host tal y como los ve el cliente.
+fn base_url(h: &HeaderMap) -> String {
+    format!("{}://{}", if is_https(h) { "https" } else { "http" }, host_of(h))
+}
+
+fn host_of(h: &HeaderMap) -> String {
+    h.get("x-forwarded-host").or_else(|| h.get(header::HOST)).and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or("").trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "localhost".into())
+}
+
+fn visible(a: &App, group: &Option<String>) -> Vec<Chan> {
+    let groups: Vec<String> = group.iter().flat_map(|g| g.split(',')).map(|g| g.trim().to_lowercase()).filter(|g| !g.is_empty()).collect();
+    a.db.channels().into_iter().filter(|c| c.enabled && (groups.is_empty() || groups.contains(&c.group.to_lowercase()))).collect()
+}
+
+async fn playlist(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
+    let base = base_url(&h);
+    let mut out = String::from("#EXTM3U\n");
+    for c in visible(&a, &q.group) {
+        let num = c.number.map(|n| format!(" tvg-chno=\"{n}\"")).unwrap_or_default();
+        out += &format!(
+            "#EXTINF:-1 tvg-id=\"{}\"{num} tvg-logo=\"{}\" group-title=\"{}\",{}\n{base}/stream/{}?token={}\n",
+            dummy_key(&c), c.logo, c.group, c.name, c.id, u.api_token
+        );
+    }
+    ([(header::CONTENT_TYPE, "audio/x-mpegurl")], out)
+}
+
+/// Clave de guía del canal; si no tiene, una ficticia estable para que Plex lo empareje.
+fn dummy_key(c: &jineterr::db::Chan) -> String {
+    c.epg_key().map(String::from).unwrap_or_else(|| format!("jineterr.{}", c.id))
+}
+
+/// Guía XMLTV de los canales visibles (de 6 h atrás a 7 días adelante).
+async fn xmltv(State(a): State<App>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
+    let chans = visible(&a, &q.group);
+    let keys: std::collections::HashSet<String> = chans.iter().map(dummy_key).collect();
+    let t = now();
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"jineterr\">\n");
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    for c in &chans {
+        let k = dummy_key(c);
+        if seen.insert(k.clone()) {
+            out += &format!("<channel id=\"{}\"><display-name>{}</display-name>", epg::xml_escape(&k), epg::xml_escape(&c.name));
+            if !c.logo.is_empty() {
+                out += &format!("<icon src=\"{}\"/>", epg::xml_escape(&c.logo));
+            }
+            out += "</channel>\n";
+            names.push((k, c.name.clone()));
+        }
+    }
+    let mut has = std::collections::HashSet::new();
+    for p in a.db.programmes_between(t - 6 * 3600, t + 7 * 86400).iter().filter(|p| keys.contains(p.channel.as_str())) {
+        has.insert(p.channel.clone());
+        out += &format!(
+            "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title>{}</programme>\n",
+            epg::format_time(p.start),
+            epg::format_time(p.stop),
+            epg::xml_escape(&p.channel),
+            epg::xml_escape(&p.title),
+            if p.desc.is_empty() { String::new() } else { format!("<desc>{}</desc>", epg::xml_escape(&p.desc)) }
+        );
+    }
+    // EPG ficticio: canales sin programación real reciben bloques de 3 h con el nombre del canal.
+    let first = (t - 6 * 3600).div_euclid(10800) * 10800;
+    for (k, name) in names.iter().filter(|(k, _)| !has.contains(k)) {
+        for i in 0..(7 * 8 + 3) {
+            let s = first + i * 10800;
+            out += &format!(
+                "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title><desc>Sin guía disponible</desc></programme>\n",
+                epg::format_time(s), epg::format_time(s + 10800), epg::xml_escape(k), epg::xml_escape(name)
+            );
+        }
+    }
+    out += "</tv>\n";
+    ([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], out)
+}
+
+/// Respuestas de HDHomeRun compartidas por la ruta con token (`/hdhr/<token>/…`) y la raíz abierta (`/discover.json`…).
+fn hdhr_serve(a: &App, base: String, site: String, stream_token: String, file: &str, q: &PlQ) -> Response {
+    let cfg = hdhr_cfg(a);
+    let tuners = if a.hub.max() > 0 { a.hub.max().clamp(1, 8) } else { 4 };
+    let id = format!("{:08X}", cfg.id);
+    let uuid = jineterr::ssdp::uuid(cfg.id);
+    match file {
+        "discover.json" => Json(serde_json::json!({
+            "FriendlyName": "Jineterr", "Manufacturer": "Silicondust", "ModelNumber": "HDHR5-4US",
+            "FirmwareName": "hdhomerun5_atsc", "FirmwareVersion": "20230101", "DeviceID": id,
+            "DeviceAuth": "jineterr", "TunerCount": tuners, "BaseURL": base, "LineupURL": format!("{base}/lineup.json"),
+        }))
+        .into_response(),
+        "lineup_status.json" => Json(serde_json::json!({
+            "ScanInProgress": 0, "ScanPossible": 1, "Source": cfg.source, "SourceList": ["Antenna", "Cable"],
+        }))
+        .into_response(),
+        // Plex lanza un «escaneo» con POST; aquí la lista ya está hecha.
+        "lineup.post" => StatusCode::OK.into_response(),
+        "lineup.json" => {
+            let lineup: Vec<_> = visible(a, &q.group)
+                .iter()
+                .enumerate()
+                .map(|(i, c)| serde_json::json!({
+                    "GuideNumber": c.number.unwrap_or(i as i64 + 1).to_string(),
+                    "GuideName": c.name,
+                    "HD": 1, "VideoCodec": "H264", "AudioCodec": "AAC",
+                    "URL": format!("{site}/stream/{}?token={}", c.id, stream_token),
+                }))
+                .collect();
+            Json(lineup).into_response()
+        }
+        "device.xml" => (
+            [(header::CONTENT_TYPE, "application/xml")],
+            format!("<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><URLBase>{base}</URLBase><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><friendlyName>Jineterr</friendlyName><manufacturer>Silicondust</manufacturer><modelName>HDHR5-4US</modelName><modelNumber>HDHR5-4US</modelNumber><serialNumber>{id}</serialNumber><UDN>uuid:{uuid}</UDN></device></root>"),
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Emulación de HDHomeRun con el token de usuario en la ruta (`/hdhr/<token>/…`).
+async fn hdhr(State(a): State<App>, h: HeaderMap, Path((token, file)): Path<(String, String)>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> Response {
+    let Some(user) = a.db.user_by_api_token(&token) else {
+        return (StatusCode::UNAUTHORIZED, "token no válido").into_response();
+    };
+    let site = base_url(&h);
+    hdhr_serve(&a, format!("{site}/hdhr/{token}"), site, user.api_token, &file, &q)
+}
+
+/// HDHomeRun «abierto» en la raíz, sin login, como un sintonizador real (Plex solo acepta `host:puerto`).
+/// Solo responde si el administrador lo ha activado; los streams usan un token propio que no vale para la API.
+/// Rutas que nadie atiende: se registran (con la IP) cuando HDHomeRun está abierto, para diagnosticar a Plex.
+async fn unknown(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, req: Request) -> Response {
+    if hdhr_cfg(&a).open && !req.uri().path().starts_with("/api/") && req.uri().path() != "/favicon.ico" {
+        eprintln!("[hdhr] 404 {} {}{} desde {}", req.method(), req.uri().path(), req.uri().query().map(|q| format!("?{q}")).unwrap_or_default(), peer.ip());
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn hdhr_root(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, h: HeaderMap, axum::extract::OriginalUri(uri): axum::extract::OriginalUri, axum::extract::Query(q): axum::extract::Query<PlQ>) -> Response {
+    let cfg = hdhr_cfg(&a);
+    if cfg.open {
+        eprintln!("[hdhr] {} {} desde {}", "GET", uri.path(), peer.ip());
+    }
+    if !cfg.open {
+        return (StatusCode::NOT_FOUND, "HDHomeRun abierto desactivado (actívalo en el panel)").into_response();
+    }
+    let site = base_url(&h);
+    hdhr_serve(&a, site.clone(), site, cfg.token, uri.path().trim_start_matches('/'), &q)
+}
+
+async fn get_hdhr(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let cfg = hdhr_cfg(&a);
+    Ok(Json(serde_json::json!({
+        "open": cfg.open, "source": cfg.source, "device_id": format!("{:08X}", cfg.id), "address": base_url(&h),
+        "udp_discovery": a.hdhr_udp.load(std::sync::atomic::Ordering::Relaxed),
+    })))
+}
+
+#[derive(Deserialize)]
+struct HdhrBody {
+    open: Option<bool>,
+    source: Option<String>,
+    #[serde(default)]
+    regenerate_token: bool,
+}
+
+async fn put_hdhr(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap, Json(b): Json<HdhrBody>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    if let Some(o) = b.open {
+        a.db.set_setting("hdhr_open", if o { "1" } else { "0" });
+    }
+    if let Some(src) = b.source.filter(|v| v == "Antenna" || v == "Cable") {
+        a.db.set_setting("hdhr_source", &src);
+    }
+    if b.regenerate_token {
+        a.db.set_setting("hdhr_token", &auth::random_token());
+    }
+    get_hdhr(State(a), Extension(u), h).await
+}
+
+/// Descubrimiento UDP de HDHomeRun (puerto 65001): responde a las búsquedas de Plex y similares.
+async fn hdhr_udp(a: App, http_port: String) {
+    use std::sync::atomic::Ordering;
+    let sock = match tokio::net::UdpSocket::bind("0.0.0.0:65001").await {
+        Ok(s) => s,
+        Err(e) => return eprintln!("[hdhr] no se pudo abrir UDP 65001 ({e}); el descubrimiento automático no estará disponible"),
+    };
+    a.hdhr_udp.store(true, Ordering::Relaxed);
+    let mut buf = vec![0u8; 2048];
+    loop {
+        let Ok((n, src)) = sock.recv_from(&mut buf).await else { continue };
+        let cfg = hdhr_cfg(&a);
+        if !cfg.open {
+            continue;
+        }
+        let Some(req) = jineterr::hdhr::parse_request(&buf[..n]) else { continue };
+        if !jineterr::hdhr::matches(&req, cfg.id) {
+            continue;
+        }
+        // La IP que ve el cliente: la de la interfaz por la que se llega hasta él.
+        let local = async {
+            let p = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
+            p.connect(src).await.ok()?;
+            Some(p.local_addr().ok()?.ip())
+        }
+        .await;
+        let Some(ip) = local else { continue };
+        let base = format!("http://{ip}:{http_port}");
+        let tuners = if a.hub.max() > 0 { a.hub.max().clamp(1, 8) } else { 4 } as u8;
+        let reply = jineterr::hdhr::build_reply(cfg.id, tuners, &base, &format!("{base}/lineup.json"));
+        let _ = sock.send_to(&reply, src).await;
+    }
+}
+
+/// Anuncio SSDP: responde a las búsquedas (`M-SEARCH`) y avisa cada 60 s por multicast en cada interfaz de LAN.
+async fn hdhr_ssdp(a: App, http_port: String) {
+    use socket2::{Domain, Protocol, Socket, Type};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+    let group: Ipv4Addr = jineterr::ssdp::GROUP.parse().unwrap();
+    let lan = || -> Vec<Ipv4Addr> {
+        if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| !i.is_loopback() && !["docker", "br-", "veth", "tailscale", "virbr", "lxc", "tun"].iter().any(|p| i.name.starts_with(p)))
+            .filter_map(|i| match i.ip() {
+                std::net::IpAddr::V4(v) if !v.is_link_local() => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    let sock = (|| -> std::io::Result<tokio::net::UdpSocket> {
+        let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        s.set_reuse_address(true)?;
+        let _ = s.set_reuse_port(true);
+        s.bind(&SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, jineterr::ssdp::PORT)).into())?;
+        s.set_nonblocking(true)?;
+        tokio::net::UdpSocket::from_std(s.into())
+    })();
+    let sock = match sock {
+        Ok(s) => s,
+        Err(e) => return eprintln!("[ssdp] no se pudo abrir UDP 1900 ({e}); Plex no lo descubrirá por SSDP"),
+    };
+    let join = |sock: &tokio::net::UdpSocket| {
+        for ip in lan() {
+            let _ = sock.join_multicast_v4(group, ip); // si ya estaba unido, da error y se ignora
+        }
+    };
+    join(&sock);
+    let mut buf = vec![0u8; 2048];
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        tokio::select! {
+            r = sock.recv_from(&mut buf) => {
+                let Ok((n, src)) = r else { continue };
+                let Some(st) = jineterr::ssdp::parse_msearch(&buf[..n]) else { continue };
+                let cfg = hdhr_cfg(&a);
+                if !cfg.open { continue }
+                let uuid = jineterr::ssdp::uuid(cfg.id);
+                let targets = jineterr::ssdp::targets_for(&st, &uuid);
+                if targets.is_empty() { continue }
+                let local = async {
+                    let p = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
+                    p.connect(src).await.ok()?;
+                    Some(p.local_addr().ok()?.ip())
+                }.await;
+                let Some(ip) = local else { continue };
+                let loc = format!("http://{ip}:{http_port}/device.xml");
+                eprintln!("[ssdp] búsqueda «{st}» de {} → {loc}", src.ip());
+                for t in targets {
+                    let _ = sock.send_to(jineterr::ssdp::search_response(&loc, &uuid, &t).as_bytes(), src).await;
+                }
+            }
+            _ = tick.tick() => {
+                join(&sock);
+                let cfg = hdhr_cfg(&a);
+                if !cfg.open { continue }
+                let uuid = jineterr::ssdp::uuid(cfg.id);
+                for ip in lan() {
+                    // Un socket por interfaz para que el aviso salga por ella.
+                    let Ok(s) = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)) else { continue };
+                    if s.set_multicast_if_v4(&ip).is_err() || s.bind(&SocketAddr::V4(SocketAddrV4::new(ip, 0)).into()).is_err() { continue }
+                    let loc = format!("http://{ip}:{http_port}/device.xml");
+                    for t in jineterr::ssdp::targets_for("ssdp:all", &uuid) {
+                        let _ = s.send_to(jineterr::ssdp::notify_alive(&loc, &uuid, &t).as_bytes(), &SocketAddr::V4(SocketAddrV4::new(group, jineterr::ssdp::PORT)).into());
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn play_ts(s: State<App>, id: Path<i64>) -> Response {
+    play(s, id, stream::Format::Ts).await
+}
+
+async fn play_mp4(s: State<App>, id: Path<i64>) -> Response {
+    play(s, id, stream::Format::Mp4).await
+}
+
+async fn play(State(a): State<App>, Path(id): Path<i64>, fmt: stream::Format) -> Response {
+    let Some(ch) = a.db.channel(id).filter(|c| c.enabled) else {
+        return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
+    };
+    let srcs = a.db.proxy_sources(ch.id);
+    if srcs.is_empty() {
+        return Redirect::temporary(&ch.url).into_response();
+    }
+    match a.hub.subscribe(ch.id, &srcs, fmt).await {
+        Ok(st) => ([(header::CONTENT_TYPE, if matches!(fmt, stream::Format::Ts) { "video/mp2t" } else { "video/mp4" })], Body::from_stream(st)).into_response(),
+        Err(e) => (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e).into_response(),
+    }
+}
+
+async fn recordings(State(a): State<App>) -> Json<Vec<jineterr::db::Recording>> {
+    Json(a.db.recordings())
+}
+
+#[derive(Deserialize)]
+struct NewRec {
+    channel_id: i64,
+    start: i64,
+    stop: i64,
+    title: Option<String>,
+}
+
+async fn add_recording(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewRec>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let ch = a.db.channel(b.channel_id).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let (start, stop) = (b.start.max(0), b.stop);
+    if stop <= start || stop <= now() {
+        return Err((StatusCode::BAD_REQUEST, "el intervalo no es válido o ya terminó".into()));
+    }
+    if stop - start > 12 * 3600 {
+        return Err((StatusCode::BAD_REQUEST, "máximo 12 horas por grabación".into()));
+    }
+    let title = b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| ch.name.clone());
+    Ok(Json(serde_json::json!({ "id": a.db.add_recording(&ch, &title, start, stop) })))
+}
+
+async fn stop_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    if a.rec.stop(id) { Ok(StatusCode::NO_CONTENT) } else { Err((StatusCode::CONFLICT, "la grabación no está en curso".into())) }
+}
+
+async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    a.rec.stop(id);
+    let Some(r) = a.db.delete_recording(id) else { return StatusCode::NOT_FOUND };
+    if let Some(f) = r.file {
+        let path = a.rec.dir.join(f);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let _ = std::fs::remove_file(path);
+        });
+    }
+    StatusCode::NO_CONTENT
+}
+
+fn rec_path(a: &App, id: i64) -> Result<PathBuf, ApiErr> {
+    let r = a.db.recording(id).ok_or((StatusCode::NOT_FOUND, "grabación no encontrada".into()))?;
+    let f = r.file.ok_or((StatusCode::NOT_FOUND, "todavía no hay archivo".into()))?;
+    let p = a.rec.dir.join(f);
+    p.exists().then_some(p).ok_or((StatusCode::NOT_FOUND, "el archivo ya no existe".into()))
+}
+
+async fn rec_file(State(a): State<App>, Path(id): Path<i64>, req: Request) -> Response {
+    use tower::ServiceExt;
+    match rec_path(&a, id) {
+        Ok(p) => match tower_http::services::ServeFile::new_with_mime(p, &"video/mp2t".parse().unwrap()).oneshot(req).await {
+            Ok(r) => r.into_response(),
+            Err(never) => match never {},
+        },
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Reproduce una grabación en el navegador: remux a MP4 fragmentado al vuelo.
+async fn rec_play(State(a): State<App>, Path(id): Path<i64>) -> Response {
+    let p = match rec_path(&a, id) {
+        Ok(p) => p,
+        Err(e) => return e.into_response(),
+    };
+    let guard = match a.hub.acquire_extra().await {
+        Ok(g) => g,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+    };
+    let child = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&p)
+        .args(["-c", "copy", "-bsf:a", "aac_adtstoasc", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn();
+    match child {
+        Ok(mut c) => {
+            let out = c.stdout.take().unwrap();
+            let body = Body::from_stream(KeepChild { inner: tokio_util::io::ReaderStream::new(out), _child: c, _g: Some(guard) });
+            ([(header::CONTENT_TYPE, "video/mp4")], body).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+struct KeepChild<S> {
+    inner: S,
+    _child: tokio::process::Child,
+    _g: Option<jineterr::hub::ExtraGuard>,
+}
+impl<S: futures_util::Stream + Unpin> futures_util::Stream for KeepChild<S> {
+    type Item = S::Item;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        std::pin::Pin::new(&mut self.inner).poll_next(cx)
+    }
+}
+
+#[derive(Deserialize)]
+struct BackQ {
+    back: Option<i64>,
+}
+
+async fn timeshift_stream(a: &App, id: i64, back: Option<i64>) -> Result<impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + 'static + use<>, ApiErr> {
+    if a.hub.timeshift_window() == 0 {
+        return Err((StatusCode::NOT_FOUND, "el timeshift está desactivado (arranca con --timeshift-minutes N)".into()));
+    }
+    let ch = a.db.channel(id).filter(|c| c.enabled).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let srcs = a.db.proxy_sources(ch.id);
+    if srcs.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "el timeshift solo funciona con canales ClearKey (los demás no pasan por el proxy)".into()));
+    }
+    a.hub.subscribe_back(ch.id, &srcs, stream::Format::Ts, Some(back.unwrap_or(0).clamp(0, a.hub.timeshift_window()))).await.map_err(|e| (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e))
+}
+
+/// `/timeshift/{id}?back=SEGUNDOS`: MPEG-TS empezando esos segundos atrás y siguiendo en directo.
+async fn timeshift_ts(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
+    match timeshift_stream(&a, id, q.back).await {
+        Ok(st) => ([(header::CONTENT_TYPE, "video/mp2t")], Body::from_stream(st)).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Igual, pero remuxado a MP4 fragmentado para reproducirlo en el navegador.
+async fn timeshift_play(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<BackQ>) -> Response {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let guard = match a.hub.acquire_extra().await {
+        Ok(g) => g,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+    };
+    let st = match timeshift_stream(&a, id, q.back).await {
+        Ok(s) => s,
+        Err(e) => return e.into_response(),
+    };
+    let child = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let (mut stdin, out) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    tokio::spawn(async move {
+        let mut st = Box::pin(st);
+        while let Some(Ok(b)) = st.next().await {
+            if stdin.write_all(&b).await.is_err() {
+                break;
+            }
+        }
+    });
+    ([(header::CONTENT_TYPE, "video/mp4")], Body::from_stream(KeepChild { inner: tokio_util::io::ReaderStream::new(out), _child: child, _g: Some(guard) })).into_response()
+}
+
+async fn timeshift_info(State(a): State<App>, Path(id): Path<i64>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "window": a.hub.timeshift_window(), "available": a.hub.timeshift_available(id).await }))
+}
+
+// ---- Copias de seguridad ----
+
+fn backups_dir(a: &App) -> PathBuf {
+    let d = a.data.join("backups");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn valid_backup_name(n: &str) -> bool {
+    n.len() == 26 && (n.starts_with("jineterr-") || n.starts_with("clearkey-")) && n.ends_with(".db") && n[9..23].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn make_backup(a: &App) -> Result<String, String> {
+    let name = format!("jineterr-{}.db", &epg::format_time(now())[..14]);
+    let path = backups_dir(a).join(&name);
+    if path.exists() {
+        return Ok(name);
+    }
+    a.db.backup_to(&path).map_err(|e| e.to_string())?;
+    // Se conservan las 10 más recientes.
+    let mut all = list_backups(a);
+    all.sort_by(|x, y| y.0.cmp(&x.0));
+    for (old, _) in all.into_iter().skip(10) {
+        let _ = std::fs::remove_file(backups_dir(a).join(old));
+    }
+    Ok(name)
+}
+
+fn list_backups(a: &App) -> Vec<(String, u64)> {
+    std::fs::read_dir(backups_dir(a))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            valid_backup_name(&n).then(|| (n, e.metadata().map(|m| m.len()).unwrap_or(0)))
+        })
+        .collect()
+}
+
+async fn backups(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let mut v = list_backups(&a);
+    v.sort_by(|x, y| y.0.cmp(&x.0));
+    Ok(Json(serde_json::json!(v.into_iter().map(|(n, s)| serde_json::json!({ "name": n, "size": s })).collect::<Vec<_>>())))
+}
+
+async fn create_backup(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let db = a.clone();
+    let name = tokio::task::spawn_blocking(move || make_backup(&db)).await.unwrap().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "name": name })))
+}
+
+async fn download_backup(State(a): State<App>, Extension(u): Extension<User>, Path(name): Path<String>, req: Request) -> Response {
+    use tower::ServiceExt;
+    if let Err(e) = admin(&u) {
+        return e.into_response();
+    }
+    if !valid_backup_name(&name) || !backups_dir(&a).join(&name).exists() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tower_http::services::ServeFile::new_with_mime(backups_dir(&a).join(&name), &"application/octet-stream".parse().unwrap()).oneshot(req).await {
+        Ok(r) => {
+            let mut r = r.into_response();
+            r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"").parse().unwrap());
+            r
+        }
+        Err(never) => match never {},
+    }
+}
+
+async fn restore_backup(State(a): State<App>, Extension(u): Extension<User>, Path(name): Path<String>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    if !valid_backup_name(&name) {
+        return Err((StatusCode::BAD_REQUEST, "nombre no válido".into()));
+    }
+    let path = backups_dir(&a).join(&name);
+    let db = a.db.clone();
+    tokio::task::spawn_blocking(move || db.restore_from(&path)).await.unwrap().map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_backup(State(a): State<App>, Extension(u): Extension<User>, Path(name): Path<String>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    if !valid_backup_name(&name) {
+        return Err((StatusCode::BAD_REQUEST, "nombre no válido".into()));
+    }
+    Ok(if std::fs::remove_file(backups_dir(&a).join(&name)).is_ok() { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+/// Restaura desde un archivo subido (cuerpo = el `.db` descargado antes).
+async fn restore_upload(State(a): State<App>, Extension(u): Extension<User>, body: bytes::Bytes) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    let tmp = a.data.join(format!("restore-{}.tmp", now()));
+    std::fs::write(&tmp, &body).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let db = a.db.clone();
+    let t2 = tmp.clone();
+    let r = tokio::task::spawn_blocking(move || db.restore_from(&t2)).await.unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    r.map(|_| StatusCode::NO_CONTENT).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// Una copia al día (comprueba cada hora).
+async fn auto_backup(a: App) {
+    loop {
+        let last = list_backups(&a).iter().map(|(n, _)| n.clone()).max();
+        let due = match last {
+            None => true,
+            Some(n) => epg::parse_time(&format!("{} +0000", &n[9..23])).is_none_or(|t| now() - t >= 86400),
+        };
+        if due {
+            let b = a.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || make_backup(&b)).await.unwrap() {
+                eprintln!("[backup] {e}");
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct CatchQ {
+    start: i64,
+    end: i64,
+    /// Segundos a saltar desde el inicio del programa.
+    offset: Option<i64>,
+}
+
+async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
+    let Some(ch) = a.db.channel(id).filter(|c| c.enabled) else {
+        return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
+    };
+    let (Some(tpl), Some(key)) = (ch.catchup_source.clone(), ch.key.clone()) else {
+        return (StatusCode::BAD_REQUEST, "este canal no tiene catch-up con ClearKey").into_response();
+    };
+    let start = q.start + q.offset.unwrap_or(0).max(0);
+    let (start, end) = match jineterr::catchup::check_range(start, q.end, now(), ch.catchup_days) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let url = jineterr::catchup::build_url(&tpl, start, end);
+    let guard = match a.hub.acquire_extra().await {
+        Ok(g) => g,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+    };
+    match stream::start(&url, &key, Stdio::piped(), fmt).await {
+        Ok(mut run) => {
+            let out = run.child.stdout.take().unwrap();
+            let body = Body::from_stream(KeepRun { inner: tokio_util::io::ReaderStream::new(out), _run: run, _g: Some(guard) });
+            ([(header::CONTENT_TYPE, if matches!(fmt, stream::Format::Ts) { "video/mp2t" } else { "video/mp4" })], body).into_response()
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
+
+async fn catchup_ts(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
+    catchup(&a, id, q, stream::Format::Ts).await
+}
+
+async fn catchup_mp4(State(a): State<App>, Path(id): Path<i64>, axum::extract::Query(q): axum::extract::Query<CatchQ>) -> Response {
+    catchup(&a, id, q, stream::Format::Mp4).await
+}
+
+/// Mantiene vivo ffmpeg mientras el cliente lee; si se desconecta, se cierra todo.
+struct KeepRun<S> {
+    inner: S,
+    _run: stream::Running,
+    _g: Option<jineterr::hub::ExtraGuard>,
+}
+impl<S: futures_util::Stream + Unpin> futures_util::Stream for KeepRun<S> {
+    type Item = S::Item;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        std::pin::Pin::new(&mut self.inner).poll_next(cx)
+    }
+}
+
+// ---- Fuentes alternativas ----
+
+async fn list_sources(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<Vec<jineterr::db::SourceInfo>>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(a.db.sources(id)))
+}
+
+#[derive(Deserialize)]
+struct NewSource {
+    url: String,
+    key: Option<String>,
+    #[serde(default)]
+    label: String,
+}
+
+async fn add_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(b): Json<NewSource>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    if !b.url.starts_with("http://") && !b.url.starts_with("https://") {
+        return Err((StatusCode::BAD_REQUEST, "la URL debe empezar por http:// o https://".into()));
+    }
+    let key = match b.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => Some(jineterr::clearkey::normalize_key(k).ok_or((StatusCode::BAD_REQUEST, "clave ClearKey no válida (KID:KEY)".into()))?),
+        None => None,
+    };
+    let sid = a.db.add_source(id, &b.url, key.as_deref(), &b.label).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    Ok(Json(serde_json::json!({ "id": sid })))
+}
+
+async fn delete_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    if a.db.delete_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+async fn promote_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
+    if !u.admin {
+        return StatusCode::FORBIDDEN;
+    }
+    if a.db.promote_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+async fn merge_duplicates(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<jineterr::db::MergeResult>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(a.db.merge_duplicates()))
+}
+
+async fn unmerge(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(serde_json::json!({ "separados": a.db.unmerge(id) })))
+}
+
+async fn groups(State(a): State<App>) -> Json<Vec<jineterr::db::GroupInfo>> {
+    Json(a.db.groups())
+}
+
+#[derive(Deserialize)]
+struct GroupSet {
+    name: String,
+    enabled: bool,
+}
+
+async fn set_group(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<GroupSet>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(serde_json::json!({ "canales": a.db.set_group(&b.name, b.enabled) })))
+}
+
+async fn get_settings(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    Ok(Json(serde_json::json!({ "max_streams": a.hub.max(), "active_streams": a.hub.active().await })))
+}
+
+#[derive(Deserialize)]
+struct SettingsBody {
+    max_streams: usize,
+}
+
+async fn put_settings(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<SettingsBody>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    if b.max_streams > 1000 {
+        return Err((StatusCode::BAD_REQUEST, "máximo 1000 (0 = sin límite)".into()));
+    }
+    a.db.set_setting("max_streams", &b.max_streams.to_string());
+    a.hub.set_max(b.max_streams);
+    Ok(Json(serde_json::json!({ "max_streams": b.max_streams, "active_streams": a.hub.active().await })))
+}
+
+async fn sessions(State(a): State<App>) -> Json<Vec<SessionInfo>> {
+    Json(a.hub.stats().await)
+}
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("ts") {
+        // Modo perfil de Dispatcharr: jineterr ts "<mpd>#clearkey=KID:KEY" > MPEG-TS por stdout.
+        let Some(url) = args.get(1) else { return eprintln!("uso: jineterr ts <url[#clearkey=KID:KEY]> [--key KID:KEY]") };
+        let (clean, key) = split_key(url, arg(&args, "--key").as_deref());
+        let Some(key) = key else { return eprintln!("[clearkey] no hay clave") };
+        match stream::start(&clean, &key, Stdio::inherit(), stream::Format::Ts).await {
+            Ok(mut run) => {
+                use tokio::signal::unix::{SignalKind, signal};
+                let mut term = signal(SignalKind::terminate()).unwrap();
+                tokio::select! {
+                    _ = run.child.wait() => {}
+                    _ = term.recv() => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+                drop(run);
+                std::process::exit(0); // no esperar a escrituras bloqueadas
+            }
+            Err(e) => {
+                eprintln!("[clearkey] {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let port = arg(&args, "--port").unwrap_or_else(|| "9192".into());
+    let data = PathBuf::from(arg(&args, "--data").unwrap_or_else(|| ".".into()));
+    std::fs::create_dir_all(&data).unwrap();
+    // Migración del nombre antiguo de la base de datos (proyecto renombrado): se mueven juntos
+    // el archivo principal y los de journal, decidiéndolo una sola vez antes de tocar nada.
+    if data.join("clearkey.db").exists() && !data.join("jineterr.db").exists() {
+        for ext in ["", "-wal", "-shm"] {
+            let old = data.join(format!("clearkey.db{ext}"));
+            if old.exists() {
+                if let Err(e) = std::fs::rename(&old, data.join(format!("jineterr.db{ext}"))) {
+                    eprintln!("[migración] no se pudo mover {}: {e}", old.display());
+                }
+            }
+        }
+    }
+    let db = Arc::new(Db::open(&data.join("jineterr.db")).expect("no se pudo abrir la base de datos"));
+    let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default() };
+    app.hub.set_max(app.db.get_setting("max_streams").and_then(|v| v.parse().ok()).unwrap_or(0));
+    tokio::spawn(auto_backup(app.clone()));
+    let hdhr_port = arg(&args, "--hdhr-port");
+    tokio::spawn(hdhr_udp(app.clone(), hdhr_port.clone().unwrap_or_else(|| port.clone())));
+    tokio::spawn(hdhr_ssdp(app.clone(), hdhr_port.clone().unwrap_or_else(|| port.clone())));
+    if let Some(hp) = hdhr_port {
+        // Puerto extra (p. ej. 80, el que Plex prueba tras descubrir el dispositivo) con SOLO lo necesario para HDHomeRun.
+        let mini = Router::new()
+            .route("/discover.json", get(hdhr_root))
+            .route("/lineup.json", get(hdhr_root))
+            .route("/lineup_status.json", get(hdhr_root))
+            .route("/device.xml", get(hdhr_root))
+            .route("/lineup.post", get(hdhr_root).post(hdhr_root))
+            .merge(Router::new().route("/stream/{id}", get(play_ts)).layer(middleware::from_fn_with_state(app.clone(), require_auth)))
+            .fallback(unknown)
+            .with_state(app.clone());
+        match tokio::net::TcpListener::bind(format!("0.0.0.0:{hp}")).await {
+            Ok(l) => {
+                eprintln!("HDHomeRun también en http://0.0.0.0:{hp}");
+                tokio::spawn(async move {
+                    let _ = axum::serve(l, mini.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+                });
+            }
+            Err(e) => eprintln!("[hdhr] no se pudo abrir el puerto {hp}: {e}"),
+        }
+    }
+    tokio::spawn(app.rec.clone().scheduler(app.db.clone(), app.hub.clone()));
+    tokio::spawn(auto_refresh(app.clone()));
+    let protected = Router::new()
+        .route("/api/me", get(me))
+        .route("/api/me/token", post(regen_token))
+        .route("/api/me/password", post(change_password))
+        .route("/api/users", get(list_users).post(add_user))
+        .route("/api/users/{id}", axum::routing::delete(delete_user))
+        .route("/api/users/{id}/password", post(reset_password))
+        .route("/api/channels", get(list))
+        .route("/api/channels/{id}", patch(patch_channel))
+        .route("/api/channels/reorder", post(reorder))
+        .route("/api/channels/merge-duplicates", post(merge_duplicates))
+        .route("/api/channels/{id}/sources", get(list_sources).post(add_source))
+        .route("/api/channels/{id}/unmerge", post(unmerge))
+        .route("/api/sources/{id}", axum::routing::delete(delete_source))
+        .route("/api/sources/{id}/promote", post(promote_source))
+        .route("/api/accounts", get(accounts).post(add_account))
+        .route("/api/accounts/{id}", axum::routing::delete(delete_account))
+        .route("/api/accounts/{id}/refresh", post(refresh_account))
+        .route("/api/accounts/{id}/text", post(resync_text).layer(axum::extract::DefaultBodyLimit::max(32 << 20)))
+        .route("/api/channels/{id}/guide", get(guide))
+        .route("/api/sessions", get(sessions))
+        .route("/api/settings", get(get_settings).post(put_settings))
+        .route("/api/hdhr", get(get_hdhr).post(put_hdhr))
+        .route("/api/groups", get(groups).post(set_group))
+        .route("/catchup/{id}", get(catchup_ts))
+        .route("/catchup/{id}/play", get(catchup_mp4))
+        .route("/api/backups", get(backups).post(create_backup))
+        .route("/api/backups/{name}", axum::routing::delete(delete_backup))
+        .route("/api/backups/{name}/download", get(download_backup))
+        .route("/api/backups/{name}/restore", post(restore_backup))
+        .route("/api/backup/restore", post(restore_upload).layer(axum::extract::DefaultBodyLimit::max(1 << 30)))
+        .route("/api/timeshift/{id}", get(timeshift_info))
+        .route("/timeshift/{id}", get(timeshift_ts))
+        .route("/timeshift/{id}/play", get(timeshift_play))
+        .route("/api/recordings", get(recordings).post(add_recording))
+        .route("/api/recordings/{id}", axum::routing::delete(delete_recording))
+        .route("/api/recordings/{id}/stop", post(stop_recording))
+        .route("/recordings/{id}/file", get(rec_file))
+        .route("/recordings/{id}/play", get(rec_play))
+        .route("/api/epg/now", get(epg_now))
+        .route("/api/guide", get(guide_all))
+        .route("/api/epg/automap", post(automap))
+        .route("/api/epg/sources", get(epg_sources).post(add_epg_source))
+        .route("/api/epg/sources/{id}", axum::routing::delete(delete_epg_source))
+        .route("/api/epg/sources/{id}/refresh", post(refresh_epg))
+        .route("/api/m3u/text", post(import_text))
+        .route("/playlist.m3u", get(playlist))
+        .route("/xmltv.xml", get(xmltv))
+        .route("/stream/{id}", get(play_ts))
+        .route("/play/{id}", get(play_mp4))
+        .layer(middleware::from_fn_with_state(app.clone(), require_auth));
+    let router = Router::new()
+        .route("/", get(ui))
+        .route("/api/status", get(status))
+        .route("/api/setup", post(setup))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/hdhr/{token}/{file}", get(hdhr))
+        .route("/discover.json", get(hdhr_root))
+        .route("/lineup.json", get(hdhr_root))
+        .route("/lineup_status.json", get(hdhr_root))
+        .route("/device.xml", get(hdhr_root))
+        .route("/lineup.post", get(hdhr_root).post(hdhr_root))
+        .merge(protected)
+        .fallback(unknown)
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();
+    eprintln!("Jineterr en http://0.0.0.0:{port}");
+    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+}
+
+/// Refresca cada 15 min las cuentas con URL cuyo intervalo ya venció.
+async fn auto_refresh(a: App) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(900)).await;
+        for acc in a.db.accounts() {
+            let due = acc.refresh_hours > 0 && acc.last_refresh + acc.refresh_hours * 3600 <= jineterr::db::now();
+            if let (true, Some(url)) = (due, acc.url.as_deref()) {
+                match fetch_text(url).await {
+                    Ok(t) => {
+                        let _ = sync(&a, acc.id, &t);
+                    }
+                    Err((_, e)) => eprintln!("[auto-refresh] {}: {e}", acc.name),
+                }
+            }
+        }
+        for src in a.db.epg_sources() {
+            let due = src.refresh_hours > 0 && src.last_refresh + src.refresh_hours * 3600 <= jineterr::db::now();
+            if let (true, Some(url)) = (due, src.url.as_deref()) {
+                let r = match fetch_epg(url).await {
+                    Ok(raw) => import_epg(&a, src.id, raw).await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                if let Err((_, e)) = r {
+                    eprintln!("[auto-refresh EPG] {}: {e}", src.name);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_backup_name;
+    #[test]
+    fn backup_names() {
+        assert!(valid_backup_name("jineterr-20261207092610.db"));
+        assert!(valid_backup_name("clearkey-20261207092610.db"), "las copias antiguas siguen valiendo");
+        for bad in ["", "clearkey.db", "jineterr-2026120709261x.db", "otro-20261207092610.db", "../clearkey-20261207092610.db", "clearkey-2026120709261.db", "clearkey-2026120709261x.db", "clearkey-20261207092610.dbx", "clearkey-20261207092610.sh"] {
+            assert!(!valid_backup_name(bad), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    fn hm(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, v.parse().unwrap());
+        }
+        h
+    }
+    #[test]
+    fn urls_behind_proxy() {
+        assert_eq!(base_url(&hm(&[("host", "192.168.1.20:9192")])), "http://192.168.1.20:9192");
+        assert_eq!(base_url(&hm(&[("host", "10.0.0.2:9192"), ("x-forwarded-host", "tv.ejemplo.com"), ("x-forwarded-proto", "https")])), "https://tv.ejemplo.com");
+        assert_eq!(base_url(&hm(&[("host", "a"), ("x-forwarded-proto", "https, http")])), "https://a");
+        assert!(!is_https(&hm(&[("x-forwarded-proto", "http")])));
+        assert_eq!(base_url(&HeaderMap::new()), "http://localhost");
+    }
+}

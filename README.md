@@ -1,112 +1,132 @@
-# Jineterr
+# jineterr
 
-*Tu televisión, en casa.* Gestor de listas IPTV autoalojado: junta tus listas M3U, les pone guía (EPG) y las sirve a tus reproductores, o a Plex haciéndose pasar por un sintonizador HDHomeRun.
-
-Un solo binario (Rust) con el panel web dentro, sobre Alpine con `ffmpeg`. Sin dependencias externas: los datos viven en SQLite dentro de `/data`.
-
-> Este repositorio contiene el despliegue (compose + documentación). La imagen Docker está adjunta en [Releases](../../releases); el código fuente no está aquí.
+Servidor IPTV en Rust centrado en canales **DASH con cifrado ClearKey** (`#KODIPROP`), con interfaz web.
+Un solo binario (~10 MB) + ffmpeg. No es un Dispatcharr completo: ver «Qué no hace».
 
 ## Qué hace
+- **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales: `KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
+  `tvg-id`, `tvg-chno`, logo y grupo. Al refrescar conserva tus ediciones.
+- **Canales**: renombrar, grupo, número, logo, activar/desactivar, reordenar, ID de EPG manual.
+- **ClearKey**: baja los segmentos DASH, los descifra (AES-CTR/CENC, en Rust) y los pasa a ffmpeg ya en claro para entregar MPEG-TS (`/stream/N`) o MP4 para el navegador (`/play/N`).
+  Si un stream usara otro esquema, descifra ffmpeg como respaldo (`JINETERR_NATIVE_CENC=0` fuerza ese modo).
+- **Varias fuentes por canal**: añade MPDs alternativos a mano o fusiona duplicados por nombre (🔀). Si la principal falla,
+  el proxy prueba la siguiente y aparta la caída 90 s. Solo aplica a fuentes con clave ClearKey.
+- **Proxy compartido**: un solo ffmpeg por canal aunque lo vean varios clientes; se cierra 8 s después del último.
+  Si el origen deja de dar datos 30 s, la sesión se recrea sola.
+- **EPG (XMLTV)**: varias fuentes (`.xml`/`.xml.gz`), refresco automático, «ahora/luego» y guía de 24 h por canal.
+- **Plex (HDHomeRun)**: descubrimiento automático por UDP 65001 y por SSDP/UPnP (Plex busca `upnp:rootdevice`) y dirección manual `IP:puerto`. Desactivado por defecto;
+  se activa en el panel («Plex / HDHomeRun») porque funciona **sin login**, como un sintonizador real. Los streams usan un token propio
+  que solo vale para ver canales, no para la API.
+- **Salidas**: `/playlist.m3u` (filtro `?group=A,B`), `/xmltv.xml`, y emulación **HDHomeRun** (`/hdhr/<token>`) para Plex/Jellyfin/Emby.
+- **Grabaciones**: programadas desde la guía o «grabar ahora»; usan el proxy compartido; descarga con Range y reproducción en navegador.
+- **Catch-up** (si tu lista trae `catchup-source`): ver programas ya emitidos desde la guía (▶ Ver), con saltos de ±1/±10 min
+  y deslizador; lo sirve el operador, no se guarda nada en tu equipo.
+- **Grupos**: activar/desactivar grupos enteros; la regla se recuerda para los canales que lleguen en futuras importaciones.
+- **Timeshift** (opcional, `--timeshift-minutes N`): volver atrás en un canal ClearKey; solo hay lo emitido desde que alguien abrió el canal.
+- **Usuarios**: primer arranque crea el admin; usuarios normales solo ven y reproducen. Contraseñas con argon2id,
+  sesiones por cookie y token personal para las URLs de los reproductores.
+- **Copias de seguridad**: manual, automática cada 24 h (10 últimas), descarga y restauración.
 
-- **Listas M3U**: por URL (con refresco automático cada N horas) o pegando el texto. Al refrescar se conservan tus ediciones de nombre, grupo y orden.
-- **Canales**: ordenar, renombrar, activar o desactivar grupos enteros y fusionar duplicados como fuentes alternativas (si la principal falla, se prueba la siguiente).
-- **Guía (EPG)**: fuentes XMLTV (`.xml` o `.xml.gz`), enlazado automático por `tvg-id` o por nombre, y «ahora en emisión».
-- **Salidas**: `playlist.m3u`, `xmltv.xml` y emulación HDHomeRun para Plex, Jellyfin y Emby.
-- **Reproducción en el navegador**, grabaciones (máximo 12 h cada una), catch-up y timeshift.
-- **Canales DASH con ClearKey**: descifra con la clave `KID:KEY` que tú le des al canal.
-- **Usuarios**: administradores y usuarios de solo ver, cada uno con su token personal.
-- **Límite de streams simultáneos** y **copias de seguridad** automáticas cada 24 h (se guardan las 10 últimas).
+## Docker Compose
+El repositorio trae un [`docker-compose.yml`](docker-compose.yml) listo (red de host, `./data` como volumen, `--hdhr-port 80`, healthcheck):
 
-## Puesta en marcha
+    git clone https://github.com/juanlusoft/jineterr.git && cd jineterr
+    docker compose up -d --build        # compila la imagen desde el código
 
-Hace falta Docker con Compose, en un equipo `linux/amd64`.
+Si prefieres no compilar, descarga la imagen `linux/amd64` de [Releases](../../releases), cárgala y arranca sin `--build`:
 
-1. Descarga `jineterr-docker-epg-final.tar.gz` de [Releases](../../releases) y carga la imagen:
+    docker load -i jineterr-docker-epg-final.tar.gz
+    docker compose up -d
 
-   ```bash
-   docker load -i jineterr-docker-epg-final.tar.gz
-   ```
-
-2. Clona el repositorio y arranca:
-
-   ```bash
-   git clone https://github.com/juanlusoft/jineterr.git
-   cd jineterr
-   docker compose up -d
-   ```
-
-3. Abre `http://IP-DEL-SERVIDOR:9192`. La primera vez te pide crear el administrador.
-
-4. En **Ajustes** añade una lista M3U y una guía XMLTV. Las direcciones para tus reproductores están en **Ajustes → Mi cuenta**.
-
-## Red y puertos
+Abre `http://servidor:9192` y crea el administrador.
 
 | Puerto | Para qué | Cuándo |
 |---|---|---|
 | 9192/tcp | Panel web, API y streams | Siempre |
-| 80/tcp | Dirección que Plex espera de un HDHomeRun | Solo con el sintonizador activado |
-| 65001/udp | Descubrimiento HDHomeRun | Solo con el sintonizador activado |
-| 1900/udp | Descubrimiento SSDP | Solo con el sintonizador activado |
+| 80/tcp | Solo las rutas HDHomeRun (lo que Plex prueba tras descubrirlo) | Con `--hdhr-port 80` |
+| 65001/udp | Descubrimiento HDHomeRun | Con el sintonizador activado en el panel |
+| 1900/udp | Descubrimiento SSDP | Con el sintonizador activado en el panel |
 
-El compose usa `network_mode: host` porque el descubrimiento automático funciona por difusión en la red local y no atraviesa la red puente de Docker. Si no vas a usar Plex, o estás en Docker Desktop (Windows/macOS, donde la red del host no equivale a tu LAN), comenta esa línea y publica solo el 9192; el propio compose trae la alternativa comentada. En ese caso el sintonizador se añade a mano con la dirección que da el panel.
-
-Si el 80 está ocupado en el host, Jineterr lo avisa en el log y sigue funcionando en el 9192.
-
-## Datos
-
-Todo queda en `./data` (montado en `/data`):
-
-| Ruta | Contenido |
-|---|---|
-| `jineterr.db` | Canales, listas, usuarios, guía y ajustes |
-| `clearkey.db` | Claves ClearKey |
-| `recordings/` | Grabaciones |
-| `timeshift/` | Búfer del timeshift |
-
-Las copias de seguridad se hacen y se restauran desde **Ajustes → Copias de seguridad**, también subiendo un `.db`. Restaurar sustituye todos los datos actuales.
-
-## Opciones de arranque
-
-Se pasan en `command:` del compose.
+Los datos quedan en `./data`: `jineterr.db` (canales, cuentas, usuarios, guía, ajustes y claves), `backups/`, `recordings/` y `timeshift/`.
+Contiene credenciales y claves: no la subas a ningún repositorio.
 
 | Opción | Por defecto | Descripción |
 |---|---|---|
 | `--port N` | `9192` | Puerto del panel |
-| `--data RUTA` | `/data` | Carpeta de datos |
-| `--timeshift-minutes N` | desactivado | Minutos de búfer para ver con retraso. Solo canales ClearKey |
+| `--data RUTA` | `.` (`/data` en la imagen) | Carpeta de datos |
+| `--hdhr-port N` | desactivado | Puerto extra con solo las rutas HDHomeRun |
+| `--timeshift-minutes N` | desactivado | Minutos de búfer para ver con retraso (solo canales ClearKey) |
+| `JINETERR_NATIVE_CENC=0` (variable) | descifrado propio | Fuerza que descifre ffmpeg |
 
-El resto (límite de streams, sintonizador, usuarios) se configura desde el panel.
+## Docker a mano
+Para que Plex lo descubra solo hace falta red de host (el broadcast UDP no entra en la red puente de Docker) y, opcionalmente, el puerto 80
+que Plex prueba tras descubrir el dispositivo:
 
-Hay además un subcomando `ts` para probar un canal suelto desde la línea de comandos:
+    docker run -d --name jineterr --init --restart unless-stopped --network host -v jineterr-data:/data jineterr \
+        --port 9192 --data /data --hdhr-port 80
 
-```
-jineterr ts <url[#clearkey=KID:KEY]> [--key KID:KEY]
-```
+Sin eso sigue funcionando todo, pero hay que añadir el sintonizador a mano en Plex con `IP:9192`.
 
-## Direcciones para reproductores
+Con red puente normal:
+    docker build -t jineterr .
+    docker run -d -p 9192:9192 -v jineterr-data:/data jineterr
+    # con timeshift de 30 min:
+    docker run -d -p 9192:9192 -v jineterr-data:/data jineterr --port 9192 --data /data --timeshift-minutes 30
+Abre `http://servidor:9192` y crea el administrador.
 
-Sustituye `TOKEN` por tu token personal (**Ajustes → Mi cuenta**).
+## Sin Docker (necesita ffmpeg)
+    cargo run --release -- --port 9192 --data ./data [--timeshift-minutes 30]
+    jineterr ts "http://host/canal.mpd#clearkey=KID:KEY" > salida.ts   # modo perfil de stream
 
-| Uso | Dirección |
-|---|---|
-| Lista M3U | `http://HOST:9192/playlist.m3u?token=TOKEN` |
-| Lista filtrada por grupo | `http://HOST:9192/playlist.m3u?token=TOKEN&group=Cine,Noticias` |
-| Guía XMLTV | `http://HOST:9192/xmltv.xml?token=TOKEN` |
-| HDHomeRun para Jellyfin/Emby | `http://HOST:9192/hdhr/TOKEN` |
-
-### Plex
-
-En **Ajustes → Plex / HDHomeRun** activa «Anunciar como sintonizador». Plex lo encuentra solo en *TV en directo y DVR*; si no, introduce la dirección manual que muestra el panel. Para la guía, pega la dirección XMLTV que aparece en ese mismo apartado.
+## Migrar desde Dispatcharr
+Dispatcharr publica su lista y su guía en formatos estándar. Añade en Jineterr una cuenta con
+`http://dispatcharr:9191/output/m3u` y una fuente EPG con `http://dispatcharr:9191/output/epg` (se leen los números `tvg-chno`).
+Para canales ClearKey usa tu lista original con los `#KODIPROP`. No hay importador directo de su base de datos.
 
 ## Seguridad
-
-- **El sintonizador abierto no pide contraseña.** Mientras esté activado, cualquiera en tu red puede ver los canales. Apágalo antes de exponer el puerto fuera de casa.
-- **Los tokens viajan en la URL**, así que acaban en historiales y logs de proxy. Regenerarlos en el panel invalida las direcciones ya repartidas.
-- **El panel sirve HTTP sin cifrar.** Para acceso desde fuera ponlo detrás de un proxy inverso con TLS o de una VPN (Tailscale, WireGuard); respeta la cabecera `X-Forwarded-Host`.
-- **El contenedor corre como root**, necesario para abrir el puerto 80. Si no usas el sintonizador puedes probar a añadir `user: "1000:1000"` al compose, con `./data` propiedad de ese usuario.
-- Las contraseñas se guardan con Argon2. Mínimo 6 caracteres: usa una más larga.
-- `./data` contiene credenciales, tokens y claves. No la subas a ningún repositorio (ya está en `.gitignore`).
-
-## Uso responsable
+- La sesión usa cookie `HttpOnly; SameSite=Strict`. El servidor habla HTTP: detrás de un proxy o túnel con TLS, reenvía
+  `X-Forwarded-Proto` y `X-Forwarded-Host` y la cookie llevará `Secure` y las URLs de lista/HDHomeRun saldrán con tu dominio https.
+- Cambia tu contraseña desde el botón «Contraseña» (mínimo 6 caracteres).
+- El token personal va en las URLs de la lista/stream (`?token=`): quien tenga la URL puede ver tus canales. «Token» lo regenera.
+- Máx. 10 intentos de login fallidos por usuario cada 5 min.
+- Con «Plex / HDHomeRun» activado, cualquiera de tu red ve los canales sin contraseña. Apágalo antes de exponer el puerto fuera de casa.
+- Los canales sin ClearKey no pasan por el proxy: `/stream/N` redirige a la URL original de la lista, así que quien los ve
+  recibe esa URL (con las credenciales del operador, si las lleva).
+- El contenedor corre como root (lo necesita para abrir el puerto 80).
 
 Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que tengas derecho de acceso.
+
+## Qué no hace
+VOD/series (Xtream), plugins, comparación con la base de datos de Dispatcharr, DASH sin `SegmentTimeline`,
+DRM que no sea ClearKey de clave única, transcodificación, multiusuario con límites por usuario.
+
+## Desarrollo
+`cargo test` (31 tests). Para probar de extremo a extremo hay scripts en `scripts/`:
+`make_test_stream.sh` (DASH cifrado de prueba, requiere Docker) y `live_server.py` (lo sirve a ritmo de directo).
+
+## Capacidad (medida)
+Prueba con 12 núcleos y un stream de prueba de poco bitrate: 30 espectadores en un canal → 2 ffmpeg (uno por formato,
+TS para VLC/Plex y MP4 para el navegador); 20 canales distintos a la vez → 20 ffmpeg, ~55 MB de RAM cada uno y ~7 % de CPU en
+total; 60 espectadores en 20 canales → todos reciben datos. No hay límite fijo en el código: lo marcan la RAM (unos 55 MB
+por canal y formato en uso), el ancho de banda de salida y el límite de streams simultáneos que tenga tu operador.
+El catch-up, la reproducción de grabaciones y el timeshift en navegador usan un ffmpeg por espectador (no se comparten).
+
+## Prueba de estabilidad (directo real, máxima calidad)
+Canal de deporte de una lista real, 720p50 a 5,24 Mbps (el máximo de esa lista), 2 pruebas de 10 min a través de Jineterr:
+- Vídeo y audio **sin huecos, repetidos ni saltos**: 30.401 fotogramas a exactamente 20 ms, 0 segmentos perdidos, 0 errores del origen.
+- Descarga de segmentos: media 48 ms, máxima 163 ms. Servidor: ~3 % de CPU y ~44 MB de RAM.
+- El CDN entrega a veces dos segmentos juntos (esperas de ~4,4 s en vez de 2 s, unas 26 veces en 10 min). Como el stream
+  arranca ~10 s por detrás del directo (la ventana del operador), el reproductor siempre llevó ≥5 s de colchón: sin microcortes
+  con cualquier reproductor normal. Contrapartida: se ve con 7–10 s de retraso respecto a la emisión.
+- Diagnóstico en directo: `GET /api/sessions` (segmentos, errores, segmentos perdidos, mayor espera, tiempos de descarga).
+
+### Si Plex no lo encuentra
+`docker logs jineterr | grep -E "hdhr|ssdp"` muestra cada búsqueda SSDP y cada petición de HDHomeRun con la IP de quien la hace. Si no aparece
+nada cuando Plex busca, el tráfico multicast/UDP no llega al servidor (red puente de Docker sin `--network host`, VLAN distinta o cortafuegos).
+
+### Memoria
+Se descubrió que el descifrado CENC de ffmpeg (probado hasta la versión 9) acumula memoria sin límite en directos largos
+(~2 MB/min a 50 fps). Jineterr descifra por su cuenta, así que ffmpeg recibe vídeo en claro y su memoria se queda plana
+(~56 MB por canal en uso). `GET /api/sessions` indica `native_cenc` y `decrypt_errors`. El descifrado propio se validó
+paquete a paquete contra el original en claro (20 min, 116.000 paquetes) y contra el descifrado de ffmpeg sobre
+segmentos reales de 5 canales (vídeo y audio); `cargo test` incluye ejemplos reales.

@@ -1,3 +1,4 @@
-data/
+/target
+/data
 *.tar
 *.tar.gz

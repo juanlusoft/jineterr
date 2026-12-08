@@ -1,25 +1,37 @@
 services:
   jineterr:
-    image: jineterr:latest          # cargada con `docker load` (ver README)
+    build: .                        # `docker compose up -d --build` compila desde el código
+    image: jineterr:latest          # o cárgala de Releases con `docker load` y omite --build
     container_name: jineterr
     restart: unless-stopped
 
+    # El binario es el PID 1 y no captura SIGTERM: sin esto `docker stop` espera
+    # 10 s y lo mata. Con init, tini reenvía la señal y recoge los ffmpeg huérfanos.
+    init: true
+
     # Red del host: necesaria para que Plex descubra el sintonizador solo
-    # (HDHomeRun por UDP 65001 + SSDP por UDP 1900, y el puerto 80 que Plex
-    # espera). El panel queda en http://IP-DEL-HOST:9192
+    # (HDHomeRun por UDP 65001 + SSDP por UDP 1900, que no entran en la red
+    # puente). El panel queda en http://IP-DEL-HOST:9192
     network_mode: host
 
     # Alternativa sin red del host (Docker Desktop en Windows/macOS, o si no
-    # usas el descubrimiento automático). Comenta `network_mode` y descomenta:
+    # usas el descubrimiento automático). Comenta `network_mode`, quita
+    # "--hdhr-port", "80" de `command` y descomenta:
     # ports:
     #   - "9192:9192"
 
     volumes:
-      - ./data:/data                # jineterr.db, clearkey.db, copias, grabaciones, timeshift
+      - ./data:/data                # jineterr.db, backups/, recordings/, timeshift/
 
-    # Los argumentos sustituyen al CMD de la imagen. Añade
-    # "--timeshift-minutes", "30" para activar el timeshift (minutos de búfer).
-    command: ["--port", "9192", "--data", "/data"]
+    # Sustituye al CMD de la imagen.
+    #   --hdhr-port 80          puerto extra solo con las rutas HDHomeRun (el que Plex
+    #                           prueba tras descubrirlo). Si el 80 está ocupado se
+    #                           avisa en el log y todo lo demás sigue funcionando.
+    #   --timeshift-minutes 30  añádelo para activar el timeshift.
+    command: ["--port", "9192", "--data", "/data", "--hdhr-port", "80"]
+
+    # environment:
+    #   JINETERR_NATIVE_CENC: "0"   # fuerza que descifre ffmpeg en vez de Jineterr
 
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9192/api/status"]

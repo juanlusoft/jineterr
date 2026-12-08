@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jineterr</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237b61ff'/%3E%3Cstop offset='1' stop-color='%2335c8ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Ctext x='16' y='23' font-size='20' font-family='sans-serif' font-weight='800' fill='white' text-anchor='middle'%3EJ%3C/text%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0c0e13;--s1:#13161d;--s2:#1a1e28;--s3:#222735;--line:#262b39;
+  --tx:#e9ebf2;--mu:#8d96ab;--mu2:#5d667b;
+  --ac:#7b61ff;--ac2:#35c8ff;--ok:#2fd18b;--warn:#ffb547;--bad:#ff5d6c;
+  --r:14px;--font:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:#2c3345 transparent}
+html,body{height:100%}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+[hidden]{display:none!important}
+svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+a{color:var(--ac2)}
+code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+.app{display:grid;grid-template-columns:232px 1fr;height:100vh;height:100dvh;overflow:hidden}
+
+/* ---------- lateral ---------- */
+.side{background:var(--s1);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}
+.brand .mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;font-weight:800;font-size:19px;color:#fff;box-shadow:0 6px 18px #7b61ff55}
+.brand b{font-size:17px;letter-spacing:.2px}.brand small{display:block;color:var(--mu);font-size:11.5px;margin-top:-2px}
+.nav{display:flex;flex-direction:column;gap:4px}
+.nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;color:var(--mu);text-decoration:none;font-weight:500;cursor:pointer;user-select:none}
+.nav a:hover{background:var(--s2);color:var(--tx)}
+.nav a.on{background:linear-gradient(90deg,#7b61ff2b,#7b61ff0f);color:#fff;box-shadow:inset 2px 0 0 var(--ac)}
+.nav .cnt{margin-left:auto;font-size:11.5px;background:var(--s3);color:var(--mu);padding:1px 8px;border-radius:99px}
+.nav .sep{height:1px;background:var(--line);margin:10px 6px}
+.nav .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--mu2);padding:8px 12px 4px}
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+.status{background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;display:grid;gap:7px;font-size:12.5px}
+.status div{display:flex;align-items:center;gap:8px;color:var(--mu)}
+.dot{width:8px;height:8px;border-radius:99px;background:var(--ok);box-shadow:0 0 0 3px #2fd18b22;flex:none}
+.dot.off{background:var(--mu2);box-shadow:none}.dot.bad{background:var(--bad);box-shadow:0 0 0 3px #ff5d6c22}
+.me{display:flex;align-items:center;gap:10px;padding:8px;border-radius:11px;cursor:pointer}
+.me:hover{background:var(--s2)}
+.me .av{width:34px;height:34px;border-radius:99px;background:linear-gradient(135deg,#ff8a5c,#ff5d8f);display:grid;place-items:center;font-weight:700;text-transform:uppercase}
+.me small{color:var(--mu);display:block;font-size:11.5px;margin-top:-1px}
+
+/* ---------- principal ---------- */
+main{display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.top{display:flex;align-items:center;gap:14px;padding:14px 26px;border-bottom:1px solid var(--line)}
+.search{position:relative;flex:1;max-width:520px}
+.search svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--mu)}
+.search input{width:100%;background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:11px 14px 11px 40px;outline:none}
+.search input:focus,.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px #7b61ff33}
+.pill{display:flex;align-items:center;gap:8px;background:var(--s1);border:1px solid var(--line);border-radius:99px;padding:7px 13px;color:var(--mu);font-size:12.5px;white-space:nowrap}
+.pill b{color:var(--tx)}
+.top .sp{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--s2);border-radius:10px;padding:8px 13px;cursor:pointer;font-weight:500;transition:.15s;white-space:nowrap;text-decoration:none;color:var(--tx)}
+.btn:hover{background:var(--s3)}
+.btn.pri{background:linear-gradient(135deg,var(--ac),#5b8cff);border:0;color:#fff;box-shadow:0 6px 16px #7b61ff44}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.bad{background:#ff5d6c1c;border-color:#ff5d6c44;color:#ff8a95}.btn.bad:hover{background:#ff5d6c33}
+.btn.sm{padding:6px 10px;border-radius:9px;font-size:12.5px}.btn.ic{padding:8px;border-radius:10px}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.view{display:none;flex:1;min-height:0;overflow:auto;padding:22px 26px 60px}
+.view.on{display:block}
+h2.t{font-size:20px;margin-bottom:4px}p.sub{color:var(--mu);margin-bottom:18px}
+.in{width:100%;background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
+textarea.in{min-height:90px;resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
+.empty{color:var(--mu);text-align:center;padding:40px 10px;border:1px dashed var(--line);border-radius:var(--r)}
+
+/* chips */
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.chip{padding:7px 14px;border-radius:99px;background:var(--s1);border:1px solid var(--line);color:var(--mu);cursor:pointer;font-weight:500;font-size:13px;user-select:none}
+.chip small{color:var(--mu2);margin-left:5px}
+.chip.on{background:#7b61ff22;border-color:#7b61ff77;color:#fff}
+.chip.off{opacity:.5}
+
+/* ---------- canales ---------- */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 410px;gap:22px;align-items:start}
+.list{display:flex;flex-direction:column;gap:8px}
+.ch{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:14px;background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:11px 14px;transition:.15s;cursor:default}
+.ch:hover{background:var(--s2);border-color:#323a4e}
+.ch.playing{background:linear-gradient(90deg,#7b61ff1f,#35c8ff10);border-color:#7b61ff66}
+.ch.dis{opacity:.45}
+.lg{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-weight:800;color:#fff;font-size:13px;background:var(--c,#555);box-shadow:inset 0 -10px 18px #0003;position:relative;overflow:hidden;flex:none}
+.lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:linear-gradient(135deg,#2c3347,#1b2030);padding:5px}
+.nm{display:flex;align-items:center;gap:8px;font-weight:600;flex-wrap:wrap}
+.nm .num{color:var(--mu2);font-weight:500;font-size:12px}
+.tg{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:99px;background:#2fd18b1c;color:#4fe0a2;letter-spacing:.3px;white-space:nowrap}
+.tg.v{background:#7b61ff22;color:#a99bff}.tg.c{background:#35c8ff1c;color:#6fd8ff}.tg.w{background:#ffb5471c;color:#ffc56b}.tg.g{background:var(--s3);color:var(--mu)}
+.nw{color:var(--mu);font-size:12.8px;margin-top:3px;display:flex;gap:8px;align-items:center;min-width:0}
+.nw b{color:#cfd4e3;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nw .hr{color:var(--mu2);white-space:nowrap;font-size:12px}
+.prog{height:3px;background:var(--s3);border-radius:99px;margin-top:7px;overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2));border-radius:99px}
+.nx{color:var(--mu2);font-size:12px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:6px;align-items:center}
+.live{display:flex;align-items:center;gap:6px;color:#ff8a95;font-size:11.5px;font-weight:700;margin-right:6px;white-space:nowrap}
+.live i{width:7px;height:7px;border-radius:99px;background:var(--bad);animation:p 1.4s infinite}
+@keyframes p{50%{opacity:.25}}
+.eye{font-size:11.5px;color:var(--mu);display:flex;align-items:center;gap:4px}
+
+/* reproductor */
+.player{position:sticky;top:0;background:var(--s1);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.screen{aspect-ratio:16/9;background:radial-gradient(120% 120% at 20% 10%,#2a2459,#10131c 55%,#0a0c11);position:relative;display:grid;place-items:center}
+.screen video{position:absolute;inset:0;width:100%;height:100%;background:#000;display:none;object-fit:contain}
+.player.on .screen video{display:block}
+.screen .ph{color:#ffffff66;text-align:center;font-size:13px;padding:20px}
+.player.on .ph{display:none}
+.screen .badge{position:absolute;top:12px;left:12px;display:flex;gap:6px;z-index:2;pointer-events:none}
+.screen .badge span{background:#000a;border:1px solid #ffffff22;padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:600}
+.screen .badge .l{color:#ff8a95}
+.pinfo{padding:15px 16px 6px}
+.pinfo h3{font-size:16px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.pinfo .sub2{color:var(--mu);font-size:12.8px;margin-top:3px}
+.pinfo .err{color:#ffb7bf;background:#ff5d6c1c;border:1px solid #ff5d6c44;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:12.5px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 16px}
+.stat{background:var(--s2);border:1px solid var(--line);border-radius:11px;padding:9px 11px}
+.stat small{display:block;color:var(--mu2);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+.stat b{font-size:15px}
+.pctl{display:flex;gap:8px;padding:6px 16px 16px;flex-wrap:wrap}
+.seek{padding:2px 16px 8px;display:flex;align-items:center;gap:8px;color:var(--mu);font-size:12px;flex-wrap:wrap}
+.seek input[type=range]{flex:1;min-width:140px;accent-color:var(--ac)}
+
+/* ---------- guía ---------- */
+.gbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.gbar .when{font-weight:600;min-width:150px;text-align:center}
+.guide{background:var(--s1);border:1px solid var(--line);border-radius:var(--r);overflow:auto;max-height:calc(100vh - 250px);position:relative}
+.gin{min-width:980px;position:relative}
+.gin{--cw:180px}
+.g-head,.g-row{display:grid;grid-template-columns:var(--cw) 1fr}
+.g-head{border-bottom:1px solid var(--line);background:var(--s2);position:sticky;top:0;z-index:5}
+.g-time{display:grid;grid-template-columns:repeat(12,1fr)}
+.g-time span{padding:10px 8px;color:var(--mu);font-size:12px;border-left:1px solid var(--line)}
+.g-row{border-bottom:1px solid #1d212c;min-height:58px}
+.g-ch{display:flex;align-items:center;gap:10px;padding:7px 12px;border-right:1px solid var(--line);font-weight:600;font-size:13px;background:var(--s1);position:sticky;left:0;z-index:4;min-width:0;cursor:pointer}
+.g-ch:hover{background:var(--s2)}
+.g-ch .lg{width:32px;height:32px;border-radius:9px;font-size:10.5px}
+.g-ch span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-prog{position:relative;height:58px}
+.pg{position:absolute;top:5px;bottom:5px;background:var(--s2);border:1px solid #2a3042;border-radius:9px;padding:6px 9px;overflow:hidden;cursor:pointer;min-width:0}
+.pg:hover{border-color:#4a5575;z-index:2}
+.pg b{display:block;font-size:12.6px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg small{color:var(--mu);font-size:11.3px;white-space:nowrap}
+.pg.past{opacity:.66}.pg.past small{color:#6fd8ff}
+.pg.now{background:linear-gradient(135deg,#7b61ff33,#35c8ff1c);border-color:#7b61ff88}
+.pg.rec{border-color:#ff5d6c99}.pg.rec small{color:#ff8a95}
+.nowline{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);z-index:3;box-shadow:0 0 12px #ff5d6c88;pointer-events:none}
+.legend{display:flex;gap:18px;color:var(--mu);font-size:12.5px;margin:14px 2px 0;flex-wrap:wrap}
+.legend span{display:flex;align-items:center;gap:7px}.legend i{width:11px;height:11px;border-radius:4px;display:inline-block}
+
+/* ---------- tarjetas, ajustes, grabaciones ---------- */
+.card{background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;margin-bottom:16px}
+.card h3{font-size:16px;margin-bottom:3px;display:flex;align-items:center;gap:10px}
+.card .d{color:var(--mu);margin-bottom:14px;max-width:700px}
+.set{display:grid;grid-template-columns:210px minmax(0,1fr);gap:26px;align-items:start}
+.sn{display:flex;flex-direction:column;gap:3px;position:sticky;top:0}
+.sn a{padding:9px 12px;border-radius:10px;color:var(--mu);cursor:pointer;display:flex;gap:10px;align-items:center;font-weight:500;user-select:none}
+.sn a:hover{background:var(--s1);color:var(--tx)}.sn a.on{background:var(--s2);color:#fff}
+.row2{display:flex;align-items:center;gap:14px;justify-content:space-between;padding:13px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.row2:first-of-type{border-top:0}
+.row2 .l{min-width:0;flex:1 1 220px}.row2 .l b{display:block;font-weight:600}.row2 .l span{color:var(--mu);font-size:12.8px}
+.row2 .r{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.sw{width:46px;height:26px;border-radius:99px;background:var(--s3);position:relative;cursor:pointer;flex:none;border:1px solid var(--line);transition:.2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:99px;background:#9aa3b8;transition:.2s}
+.sw.on{background:linear-gradient(135deg,var(--ac),#5b8cff);border:0}.sw.on::after{left:23px;background:#fff;top:3px}
+.seg{display:inline-flex;background:var(--s2);border:1px solid var(--line);border-radius:11px;padding:3px}
+.seg span{padding:6px 14px;border-radius:8px;color:var(--mu);cursor:pointer;font-weight:500;user-select:none}
+.seg .on{background:var(--ac);color:#fff}
+.field{display:flex;gap:8px;align-items:center;background:var(--s2);border:1px solid var(--line);border-radius:11px;padding:6px 6px 6px 13px;min-width:0;max-width:100%}
+.field code{flex:1;color:#c7cde0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:min(430px,56vw)}
+.sts{display:flex;gap:8px;flex-wrap:wrap}
+.st{display:flex;align-items:center;gap:7px;padding:5px 11px;background:var(--s2);border:1px solid var(--line);border-radius:99px;font-size:12.5px;color:#cfd4e3}
+.warn{display:flex;gap:12px;background:#ffb5471a;border:1px solid #ffb54755;color:#ffcf85;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13px}
+.item{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.item:first-of-type{border-top:0}
+.item .l{flex:1 1 200px;min-width:0}.item .l b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis}.item .l small{color:var(--mu);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rec{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:13px 16px;margin-bottom:8px}
+.rec b{display:block}.rec small{color:var(--mu)}
+.rs{font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--s3);color:var(--mu);margin-left:8px;white-space:nowrap}
+.rs.recording{background:#ff5d6c33;color:#ff8a95}.rs.done{background:#2fd18b22;color:#4fe0a2}.rs.scheduled{background:#35c8ff1c;color:#6fd8ff}.rs.failed{background:#ff5d6c22;color:#ff8a95}
+
+/* ---------- modales, avisos, acceso ---------- */
+#modal{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;padding:16px}
+#modal.on{display:flex}
+.mb{position:absolute;inset:0;background:#05070bcc;backdrop-filter:blur(3px)}
+.md{position:relative;background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(480px,100%);max-height:90vh;overflow:auto;box-shadow:0 30px 80px #000a}
+.md.wide{width:min(720px,100%)}
+.md h3{font-size:17px;margin-bottom:6px}.md .sub3{color:var(--mu);margin-bottom:14px;font-size:13px}
+.mf{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.x{position:absolute;right:12px;top:12px}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:200;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
+.toast{background:var(--s2);border:1px solid var(--line);border-left:3px solid var(--ac2);border-radius:11px;padding:10px 14px;box-shadow:0 10px 30px #0008;animation:in .2s}
+.toast.err{border-left-color:var(--bad)}.toast.ok{border-left-color:var(--ok)}
+@keyframes in{from{transform:translateY(8px);opacity:0}}
+#login{position:fixed;inset:0;z-index:300;background:radial-gradient(120% 120% at 20% 0%,#2a2459,#0c0e13 60%);display:none;align-items:center;justify-content:center;padding:16px}
+#login.on{display:flex}
+#login form{background:var(--s1);border:1px solid var(--line);border-radius:20px;padding:30px;width:min(360px,100%);display:grid;gap:12px;box-shadow:0 30px 80px #000a}
+#login .brand{padding:0 0 6px;justify-content:center}
+#login h2{text-align:center;font-size:18px}#le{color:#ff8a95;text-align:center;min-height:18px;font-size:13px}
+.tag-ex{display:none}
+
+/* ---------- móvil ---------- */
+.tabbar{display:none}
+@media (max-width:980px){
+  .cols{grid-template-columns:1fr}
+  .player{position:sticky;top:-1px;z-index:20;display:none;order:-1}
+  .player.on{display:block}
+  .set{grid-template-columns:1fr}.sn{flex-direction:row;overflow:auto;position:static;padding-bottom:6px}.sn a{white-space:nowrap}
+  .two{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  .app{grid-template-columns:1fr}
+  .side{display:none}
+  .top{padding:10px 12px;gap:9px}.top .pill{display:none}.top .btn .lbl{display:none}.top .btn{padding:11px}
+  .view{padding:14px 12px 100px}
+  .tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:60;background:#13161df5;backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:6px 6px calc(8px + env(safe-area-inset-bottom))}
+  .tabbar a{display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--mu);font-size:11px;padding:6px;cursor:pointer;border-radius:10px;user-select:none}
+  .tabbar a.on{color:#fff}.tabbar a.on svg{color:var(--ac2)}
+  .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px 14px;padding:0 12px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}.chip{white-space:nowrap}
+  .ch{grid-template-columns:40px minmax(0,1fr) auto;padding:10px 11px;gap:11px}.lg{width:40px;height:40px}
+  .ch .tg.c,.ch .nw .hr,.acts .lbl{display:none}
+  .acts .btn.sm{padding:9px}
+  .gin{--cw:96px;min-width:900px}.g-ch span{display:none}.g-ch{padding:7px}
+  .guide{max-height:calc(100dvh - 260px)}
+  .pctl .btn{flex:1}
+  .rec{grid-template-columns:1fr}
+  #toasts{bottom:78px}
+}
+</style></head>
+<body>
+<style>body:not(.admin) .adm{display:none!important}</style>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M8 21h8M12 17v4"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+<symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5M12 8v4.2l2.8 1.8"/></symbol>
+<symbol id="i-fork" viewBox="0 0 24 24"><path d="M5 5h4l6 14h4M5 19h4l1.5-3.5M15 5h4M17 3l2 2-2 2M17 17l2 2-2 2"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+<symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19a10 10 0 0 1 0-14M19.1 5a10 10 0 0 1 0 14"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M21.5 20a6.5 6.5 0 0 0-4-6"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/></symbol>
+<symbol id="i-disk" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.8 19.5h18.4zM12 10v4.5M12 17.5h.01"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+<symbol id="i-out" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9M16 8l4 4-4 4M20 12H9"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5A.5.5 0 0 1 9.5 4h5a.5.5 0 0 1 .5.5V7"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4M4 5v4h4M4 13a8 8 0 0 0 14.5 4M20 19v-4h-4"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17zM14 7l3 3"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3M14 9l2 2"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+</defs></svg>
+
+<!-- acceso -->
+<div id="login"><form id="lf">
+  <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small>tu televisión, en casa</small></div></div>
+  <h2 id="lt">Entrar</h2>
+  <input class="in" id="lu" placeholder="Usuario" autocomplete="username" required>
+  <input class="in" id="lp" type="password" placeholder="Contraseña" autocomplete="current-password" required>
+  <button class="btn pri" style="padding:11px">Continuar</button><div id="le"></div>
+</form></div>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small>tu televisión, en casa</small></div></div>
+    <nav class="nav" id="nav">
+      <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg>Canales<span class="cnt" id="n-ch"></span></a>
+      <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg>Guía</a>
+      <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg>Grabaciones<span class="cnt" id="n-rec" hidden></span></a>
+      <div class="sep"></div>
+      <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg>Ajustes</a>
+    </nav>
+    <div class="foot">
+      <div class="status" id="status"></div>
+      <div class="me" data-act="nav" data-v="ajustes" data-sub="cuenta" title="Mi cuenta"><div class="av" id="av">?</div><div><b id="uname">…</b><small id="urole"></small></div></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="top">
+      <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" placeholder="Buscar canal o programa…  ( / )" autocomplete="off"></div>
+      <div class="sp"></div>
+      <div class="pill adm" id="pill"></div>
+      <button class="btn" data-act="logout" title="Cerrar sesión"><svg class="i"><use href="#i-out"/></svg><span class="lbl">Salir</span></button>
+    </div>
+
+    <!-- canales -->
+    <section class="view" id="v-canales">
+      <div class="chips" id="chips"></div>
+      <div class="cols">
+        <div class="list" id="chlist"></div>
+        <aside class="player" id="dock">
+          <div class="screen">
+            <video id="v" controls playsinline></video>
+            <div class="ph">Elige un canal para verlo aquí</div>
+            <div class="badge" id="vbadge"></div>
+          </div>
+          <div class="pinfo" id="pinfo"></div>
+          <div class="seek" id="seek" hidden>
+            <button class="btn sm" data-act="cuj" data-d="-600">−10 min</button><button class="btn sm" data-act="cuj" data-d="-60">−1</button>
+            <input type="range" id="cur" min="0" value="0" step="10"><button class="btn sm" data-act="cuj" data-d="60">+1</button><button class="btn sm" data-act="cuj" data-d="600">+10 min</button><small id="cut"></small>
+          </div>
+          <div class="stats" id="pstats" hidden></div>
+          <div class="pctl" id="pctl" hidden></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- guía -->
+    <section class="view" id="v-guia">
+      <h2 class="t">Guía</h2><p class="sub" id="gsub"></p>
+      <div class="gbar"><button class="btn sm" data-act="gshift" data-d="-10800"><svg class="i"><use href="#i-up" style="transform:rotate(-90deg);transform-origin:center"/></svg>3 h</button><div class="when" id="gwhen"></div><button class="btn sm" data-act="gshift" data-d="10800">3 h<svg class="i"><use href="#i-up" style="transform:rotate(90deg);transform-origin:center"/></svg></button><button class="btn sm" data-act="gnow">Ahora</button></div>
+      <div class="chips" id="gchips"></div>
+      <div class="guide"><div class="gin" id="gin"></div></div>
+      <div class="legend"><span><i style="background:#7b61ff66"></i>Ahora</span><span><i style="background:var(--s3);outline:1px solid #6fd8ff66"></i>Ya emitido (catch-up si el canal lo tiene)</span><span><i style="background:var(--s3);outline:1px solid #ff5d6c99"></i>Grabación programada</span></div>
+    </section>
+
+    <!-- grabaciones -->
+    <section class="view" id="v-grab"><h2 class="t">Grabaciones</h2><p class="sub">Se programan desde la guía o con «Grabar» en un canal.</p><div id="recs"></div></section>
+
+    <!-- ajustes -->
+    <section class="view" id="v-ajustes"><h2 class="t">Ajustes</h2><p class="sub" id="asub"></p>
+      <div class="set"><nav class="sn" id="sn"></nav><div id="sc"></div></div>
+    </section>
+  </main>
+</div>
+
+<nav class="tabbar">
+  <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg>Canales</a>
+  <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg>Guía</a>
+  <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg>Grabar</a>
+  <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg>Ajustes</a>
+</nav>
+<div id="modal"></div>
+<div id="toasts"></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
+const S={me:null,chs:[],accs:[],epgs:[],nn:{},live:{},recs:[],groups:[],cfg:null,hd:null,view:'canales',sub:'cuenta',group:'',q:'',play:null,gFrom:0,gData:{},gGroup:'',rt:0,sessions:[]};
+const now=()=>Math.floor(Date.now()/1000);
+const fmtT=t=>new Date(t*1000).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+const fmtD=t=>new Date(t*1000).toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'});
+const fmtDT=t=>fmtD(t)+' '+fmtT(t);
+const mmss=t=>{t=Math.max(0,Math.round(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+const fmtB=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const hue=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h%360};
+const color=s=>`hsl(${hue(s)} 62% 46%)`;
+const initials=c=>c.number?String(c.number):(c.name.replace(/[^\p{L}\p{N} ]/gu,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'·');
+const logo=(c,cls='lg')=>`<div class="${cls}" style="--c:${color(c.name)}">${esc(initials(c))}${c.logo?`<img src="${esc(c.logo)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" alt="">`:''}</div>`;
+const chById=id=>S.chs.find(c=>c.id==id);
+
+/* ---------------- red ---------------- */
+async function api(u,m='GET',b){const o={method:m};if(b!==undefined){o.headers={'content-type':'application/json'};o.body=JSON.stringify(b)}const r=await fetch(u,o);if(r.status===401&&!/^\/api\/(login|setup|status)/.test(u)){S.me=null;showLogin()}return r}
+async function jget(u){const r=await api(u);if(!r.ok)throw new Error((await r.text())||r.status);return r.json()}
+async function jpost(u,b,m='POST'){const r=await api(u,m,b);if(!r.ok)throw new Error((await r.text())||r.status);const t=await r.text();try{return t?JSON.parse(t):null}catch{return t}}
+function toast(m,k=''){const e=document.createElement('div');e.className='toast '+k;e.textContent=m;$('#toasts').append(e);setTimeout(()=>e.remove(),k==='err'?7000:3500)}
+const safe=f=>async(...a)=>{try{await f(...a)}catch(e){toast(String(e.message||e),'err')}};
+
+/* ---------------- ventanas ---------------- */
+let mres=null;
+function modal(html,wide){$('#modal').innerHTML=`<div class="mb" data-act="mclose"></div><div class="md${wide?' wide':''}"><button class="btn ic sm x" data-act="mclose" title="Cerrar">${ic('x')}</button>${html}</div>`;$('#modal').classList.add('on')}
+function mclose(v=false){const r=mres;mres=null;if(r)r(v);$('#modal').classList.remove('on');$('#modal').innerHTML=''}
+function ask(msg,{ok='Aceptar',bad=false,sub=''}={}){return new Promise(res=>{mres=res;modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn ${bad?'bad':'pri'}" data-act="mok">${esc(ok)}</button></div>`)})}
+function askNum(msg,def,{unit='minutos',ok='Aceptar',sub=''}={}){return new Promise(res=>{mres=v=>res(v?+$('#mn').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(unit)}</label><input class="in" id="mn" type="number" min="1" value="${def}"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mn')?.select(),50)})}
+async function copy(t){try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();document.execCommand('copy');a.remove()}toast('Copiado','ok')}
+
+/* ---------------- acceso ---------------- */
+async function showLogin(){const st=await (await fetch('/api/status')).json();S.setup=st.setup_needed;$('#lt').textContent=S.setup?'Crear administrador':'Entrar';$('#login').classList.add('on')}
+$('#lf').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch(S.setup?'/api/setup':'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:$('#lu').value,password:$('#lp').value})});if(r.ok){$('#lp').value='';$('#le').textContent='';$('#login').classList.remove('on');init()}else $('#le').textContent=await r.text()});
+
+/* ---------------- carga ---------------- */
+const loadChannels=async()=>{S.chs=await jget('/api/channels')};
+const loadGroups=async()=>{S.groups=await jget('/api/groups')};
+const loadNow=async()=>{S.nn=await jget('/api/epg/now')};
+const loadRecs=async()=>{S.recs=await jget('/api/recordings')};
+async function loadLive(){const ss=await jget('/api/sessions');S.sessions=ss;const m={};ss.forEach(x=>m[x.channel]=(m[x.channel]||0)+x.viewers);const k=JSON.stringify(m)!==JSON.stringify(S.live);S.live=m;return k}
+async function loadCfg(){if(!S.me?.admin)return;try{S.cfg=await jget('/api/settings')}catch{}}
+async function init(){
+  const r=await fetch('/api/me');if(!r.ok){showLogin();return}
+  S.me=await r.json();document.body.classList.toggle('admin',!!S.me.admin);
+  $('#uname').textContent=S.me.username;$('#av').textContent=S.me.username[0];$('#urole').textContent=S.me.admin?'Administrador':'Usuario';
+  await Promise.all([loadChannels(),loadGroups(),loadNow(),loadRecs(),loadLive().catch(()=>{}),loadCfg()]);
+  route();startTimers();
+}
+
+/* ---------------- navegación ---------------- */
+const VIEWS=['canales','guia','grab','ajustes'];
+function route(){const [v,sub]=location.hash.slice(1).split('/');go(VIEWS.includes(v)?v:'canales',sub,true)}
+function go(v,sub,fromHash){
+  S.view=v;if(sub)S.sub=sub;
+  if(!fromHash)history.replaceState(null,'','#'+v+(v==='ajustes'?'/'+S.sub:''));
+  $$('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));$$('[data-v]').forEach(e=>e.classList.toggle('on',e.dataset.v===v));
+  render();
+}
+window.addEventListener('hashchange',route);
+function render(){
+  const n=S.chs.filter(c=>S.me.admin||c.enabled).length;$('#n-ch').textContent=n||'';
+  const act=S.recs.filter(r=>r.status==='recording'||r.status==='scheduled').length;$('#n-rec').hidden=!act;$('#n-rec').textContent=act;
+  renderStatus();
+  ({canales:renderCanales,guia:renderGuia,grab:renderRecs,ajustes:renderAjustes})[S.view]();
+}
+function renderStatus(){
+  const n=S.sessions.length,viewers=Object.values(S.live).reduce((a,b)=>a+b,0);
+  $('#status').innerHTML=`<div><span class="dot"></span>Servidor en marcha</div><div><span class="dot ${n?'':'off'}"></span>${n?`${n} stream${n>1?'s':''} · ${viewers} espectador${viewers>1?'es':''}`:'Sin streams abiertos'}</div>`+(S.me.admin&&S.cfg?`<div><span class="dot ${S.hd?.open?'':'off'}"></span>Plex: ${S.hd?.open?'visible en la red':'sintonizador apagado'}</div>`:'');
+  if(S.cfg)$('#pill').innerHTML=`${ic('gauge')}Streams <b>${S.cfg.active_streams}</b> / ${S.cfg.max_streams||'sin límite'}`;
+}
+
+/* ---------------- canales ---------------- */
+function chipsHtml(sel,act){const gs=S.groups.filter(g=>S.me.admin||g.enabled>0);return `<span class="chip ${!sel?'on':''}" data-act="${act}" data-g="">Todos<small>${S.chs.filter(c=>S.me.admin||c.enabled).length}</small></span>`+gs.map(g=>`<span class="chip ${sel===g.name?'on':''} ${g.enabled?'':'off'}" data-act="${act}" data-g="${esc(g.name)}">${esc(g.name||'Sin grupo')}<small>${S.me.admin?g.enabled+'/'+g.total:g.enabled}</small></span>`).join('')}
+function filtered(group=S.group){const q=S.q.trim().toLowerCase();return S.chs.filter(c=>(S.me.admin||c.enabled)&&(!group||c.group===group)&&(!q||c.name.toLowerCase().includes(q)||(S.nn[c.id]?.now?.title||'').toLowerCase().includes(q)))}
+function rowHtml(c){
+  const n=S.nn[c.id],nw=n?.now,nx=n?.next,playing=S.play?.kind==='live'&&S.play.id==c.id,t=now();
+  const pct=nw?Math.max(0,Math.min(100,(t-nw.start)/Math.max(1,nw.stop-nw.start)*100)):0,v=S.live[c.id];
+  return `<div class="ch${playing?' playing':''}${c.enabled?'':' dis'}">${logo(c)}
+  <div style="min-width:0"><div class="nm">${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup&&c.has_key?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
+  ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">Luego: ${esc(nx.title)} · ${fmtT(nx.start)}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):'Sin guía'}</b></div>`}</div>
+  <div class="acts">${v?`<span class="eye" title="espectadores">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">EN DIRECTO</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">Parar</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">Ver</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="Más opciones">${ic('more')}</button></div></div>`;
+}
+function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?'Ningún canal coincide con la búsqueda.':(S.me.admin?'Todavía no hay canales. Añade una lista M3U en Ajustes → Listas M3U.':'Todavía no hay canales.')}</div>`}
+function renderCanales(){$('#chips').innerHTML=chipsHtml(S.group,'grp');renderList();renderDock()}
+
+/* ---------------- reproductor ---------------- */
+const KIND={live:'EN DIRECTO',catch:'CATCH-UP',back:'TIMESHIFT',rec:'GRABACIÓN'};
+function renderDock(){
+  const p=S.play,d=$('#dock');d.classList.toggle('on',!!p);
+  if(!p){$('#pinfo').innerHTML='';$('#vbadge').innerHTML='';$('#seek').hidden=true;$('#pctl').hidden=true;return}
+  const c=chById(p.id)||{name:p.title||'Grabación'};
+  let sub='';
+  if(p.kind==='live'){const w=S.nn[p.id]?.now;sub=w?`${w.title} · ${fmtT(w.start)}–${fmtT(w.stop)}`:'';const v=S.live[p.id];if(v)sub+=(sub?' · ':'')+`${v} espectador${v>1?'es':''}`}
+  else if(p.kind==='catch')sub=`${p.title||'Programa'} · ${fmtDT(p.start)}`;
+  else if(p.kind==='back')sub=`${p.min} min atrás, siguiendo en directo`;
+  else sub=p.title||'';
+  $('#vbadge').innerHTML=`<span class="${p.kind==='live'?'l':''}">${p.kind==='live'?'● ':''}${KIND[p.kind]}</span>`;
+  $('#pinfo').innerHTML=`<h3>${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}</h3><div class="sub2">${esc(sub)}</div>${p.err?`<div class="err">⚠ ${esc(p.err)}</div>`:''}`;
+  const cu=p.kind==='catch';$('#seek').hidden=!cu;
+  if(cu){$('#cur').max=Math.max(10,p.stop-p.start-40);$('#cur').value=p.offset;cuLabel()}
+  const b=[`<button class="btn bad" data-act="stop">${ic('stop')}Parar</button>`];
+  if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}Grabar</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}Guía</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}Fuentes</button>`)}
+  $('#pctl').innerHTML=b.join('');$('#pctl').hidden=false;
+}
+function startPlay(o){
+  if(S.view!=='canales')go('canales');
+  const v=$('#v');o.err=null;S.play=o;v.src=o.src;v.play().catch(()=>{});renderList();renderDock();
+  if(innerWidth<=980)$('#dock').scrollIntoView({block:'start',behavior:'smooth'});
+}
+function stopPlay(){const v=$('#v');v.pause();v.removeAttribute('src');v.load();S.play=null;renderList();renderDock()}
+$('#v').addEventListener('error',async()=>{const src=$('#v').getAttribute('src');if(!src||!S.play)return;const c=new AbortController();try{const r=await fetch(src,{signal:c.signal});S.play.err=r.ok?'No se pudo reproducir (formato o conexión).':((await r.text())||'Error '+r.status).slice(0,220);renderDock()}catch{}c.abort()});
+const cuPos=()=>S.play?.kind==='catch'?S.play.offset+($('#v').currentTime||0):0;
+function cuLabel(){const p=S.play;if(p?.kind==='catch')$('#cut').textContent=mmss(cuPos())+' / '+mmss(p.stop-p.start)}
+$('#v').addEventListener('timeupdate',()=>{if(S.play?.kind==='catch'){cuLabel();if(document.activeElement!==$('#cur'))$('#cur').value=Math.round(cuPos())}});
+$('#cur').addEventListener('change',()=>{const p=S.play;if(p?.kind==='catch')playCatch(p.id,p.start,p.stop,+$('#cur').value,p.title)});
+function playCatch(id,start,stop,offset=0,title=''){offset=Math.round(Math.max(0,Math.min(offset,stop-start-40)));startPlay({kind:'catch',id,start,stop,offset,title,src:`/catchup/${id}/play?start=${start}&end=${stop}`+(offset?`&offset=${offset}`:'')})}
+
+/* ---------------- guía ---------------- */
+const gAlign=()=>Math.floor((now()-3600)/1800)*1800;
+async function renderGuia(){
+  if(!S.gFrom)S.gFrom=gAlign();
+  const from=S.gFrom,to=from+21600,rt=++S.rt;
+  $('#gwhen').textContent=fmtD(from)+' · '+fmtT(from)+' – '+fmtT(to);
+  $('#gsub').textContent='Pulsa un programa: los ya emitidos se pueden ver con catch-up (si el canal lo tiene) y los que faltan se pueden grabar.';
+  $('#gchips').innerHTML=chipsHtml(S.gGroup,'ggrp');
+  try{S.gData=await jget(`/api/guide?from=${from}&to=${to}`)}catch(e){toast(e.message,'err')}
+  if(rt!==S.rt||S.view!=='guia')return;
+  const t=now(),chs=filtered(S.gGroup).sort((a,b)=>(S.gData[b.id]?1:0)-(S.gData[a.id]?1:0));
+  const slots=Array.from({length:12},(_,i)=>`<span>${fmtT(from+i*1800)}</span>`).join('');
+  const active=S.recs.filter(r=>r.status==='scheduled'||r.status==='recording');
+  const rows=chs.map(c=>{
+    const ps=S.gData[c.id]||[];
+    const blocks=ps.map(p=>{const s=Math.max(p.start,from),e=Math.min(p.stop,to),w=(e-s)/21600*100;if(w<0.4)return'';
+      const rec=active.some(r=>r.channel_id===c.id&&r.start<p.stop&&r.stop>p.start);
+      const cls=p.stop<=t?'past':(p.start<=t?'now':'');
+      return `<div class="pg ${cls}${rec?' rec':''}" style="left:${(s-from)/21600*100}%;width:calc(${w}% - 3px)" data-act="prog" data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" title="${esc(p.title)}"><b>${esc(p.title)}</b><small>${rec?'⏺ ':''}${p.start<from?'◂ ':''}${fmtT(p.start)}–${fmtT(p.stop)}</small></div>`}).join('');
+    return `<div class="g-row"><div class="g-ch" data-act="chmenu" data-id="${c.id}">${logo(c)}<span>${esc(c.name)}</span></div><div class="g-prog">${blocks||`<div style="padding:18px 12px;color:var(--mu2);font-size:12px">Sin guía para este canal</div>`}</div></div>`}).join('');
+  const nl=t>=from&&t<=to?`<div class="nowline" style="left:calc(var(--cw) + (100% - var(--cw)) * ${(t-from)/21600})"></div>`:'';
+  $('#gin').innerHTML=`<div class="g-head"><div></div><div class="g-time">${slots}</div></div>${rows||'<div class="empty" style="margin:16px">Ningún canal coincide.</div>'}${nl}`;
+}
+
+/* ---------------- grabaciones ---------------- */
+const RS={scheduled:'Programada',recording:'Grabando',done:'Terminada',failed:'Fallida',missed:'Perdida',stopped:'Detenida'};
+function renderRecs(){
+  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]||r.status}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.error?' · '+esc(r.error):''}</small></div>
+  <div class="acts">${r.file&&r.size?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">Ver</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">Descargar</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">Parar</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">Borrar</span></button>`:''}</div></div>`).join(''):`<div class="empty">Sin grabaciones todavía.</div>`;
+}
+
+/* ---------------- ajustes ---------------- */
+const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['copias','Copias de seguridad','disk',1]];
+const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
+const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
+async function renderAjustes(){
+  const subs=SUBS.filter(s=>S.me.admin||!s[3]);if(!subs.some(s=>s[0]===S.sub))S.sub='cuenta';
+  $('#sn').innerHTML=subs.map(s=>`<a class="${s[0]===S.sub?'on':''}" data-act="sub" data-s="${s[0]}">${ic(s[2])}${s[1]}</a>`).join('');
+  $('#asub').textContent=S.me.admin?'Todo lo de administración, ordenado por secciones.':'Tu cuenta y tus direcciones para reproductores.';
+  const rt=++S.rt;let h='';
+  try{h=await SEC[S.sub]()}catch(e){h=`<div class="empty">No se pudo cargar: ${esc(e.message)}</div>`}
+  if(rt===S.rt&&S.view==='ajustes')$('#sc').innerHTML=h;
+}
+const SEC={
+async cuenta(){
+  const t=S.me.api_token,o=location.origin;
+  return `<div class="card"><h3>${ic('users')}Mi cuenta</h3><p class="d">Sesión iniciada como <b>${esc(S.me.username)}</b> (${S.me.admin?'administrador':'usuario'}).</p>
+  ${row('Contraseña','Mínimo 6 caracteres.',`<button class="btn" data-act="pwmodal">Cambiar contraseña</button>`)}
+  ${row('Token personal','Va dentro de las direcciones de abajo. Regenerarlo invalida las que ya hayas copiado.',`<button class="btn" data-act="tokregen">Regenerar</button>`)}</div>
+  <div class="card"><h3>${ic('list')}Direcciones para tus reproductores</h3><p class="d">Para VLC, Plex, Jellyfin o cualquier aplicación de listas IPTV. Añade <code>&amp;group=Cine,Noticias</code> a la lista para filtrar por grupo.</p>
+  ${row('Lista M3U','',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row('Guía XMLTV','',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row('HDHomeRun (con token)','Para Jellyfin/Emby. Plex tiene su apartado.',fieldCopy(`${o}/hdhr/${t}`,300))}</div>`},
+async listas(){
+  S.accs=await jget('/api/accounts');
+  return `<div class="card"><h3>${ic('list')}Listas M3U</h3><p class="d">Las listas de canales. Al refrescarlas se conservan tus ediciones (nombres, grupos, orden…).</p>
+  ${S.accs.map(a=>`<div class="item"><div class="l"><b>${esc(a.name)}</b><small>${a.channels} canales · ${a.url?esc(a.url):'texto pegado'} · ${a.last_refresh?'actualizada '+fmtDT(a.last_refresh):'nunca'}${a.refresh_hours?` · cada ${a.refresh_hours} h`:''}</small></div>
+    <div class="acts">${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}Refrescar</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}Actualizar texto</button>`}<button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay listas.</div>'}</div>
+  <div class="card"><h3>${ic('plus')}Añadir una lista</h3>
+  <label class="f">Nombre</label><input class="in" id="an" placeholder="Mi lista">
+  <label class="f">URL de la lista (.m3u)</label><input class="in" id="au" placeholder="http://…">
+  <label class="f">…o pega aquí el contenido del M3U</label><textarea class="in" id="at"></textarea>
+  <label class="f">Refrescar cada (horas, 0 = manual; solo con URL)</label><input class="in" id="ah" type="number" min="0" value="0" style="max-width:120px">
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="accadd">${ic('plus')}Añadir</button></div></div>
+  <div class="card"><h3>${ic('fork')}Canales duplicados</h3><p class="d">Une como fuentes alternativas los canales con el mismo nombre (sin HD/SD ni mayúsculas), por ejemplo de dos listas. Si la principal falla, se prueba la siguiente. Se deshace canal a canal.</p>
+  <button class="btn" data-act="merge">Fusionar duplicados</button></div>`},
+async epg(){
+  S.epgs=await jget('/api/epg/sources');
+  return `<div class="card"><h3>${ic('cal')}Guías (XMLTV)</h3><p class="d">Programación de los canales. Los canales se enlazan solos por su <code>tvg-id</code> o por el nombre.</p>
+  ${S.epgs.map(e=>`<div class="item"><div class="l"><b>${esc(e.name)}</b><small>${e.programmes} programas · ${e.url?esc(e.url):'texto'} · ${e.last_refresh?'actualizada '+fmtDT(e.last_refresh):'nunca'}${e.refresh_hours?` · cada ${e.refresh_hours} h`:''}</small></div>
+   <div class="acts">${e.url?`<button class="btn sm" data-act="epgref" data-id="${e.id}">${ic('refresh')}Refrescar</button>`:''}<button class="btn sm bad" data-act="epgdel" data-id="${e.id}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay guías.</div>'}</div>
+  <div class="card"><h3>${ic('plus')}Añadir una guía</h3>
+  <label class="f">Nombre</label><input class="in" id="en" placeholder="Mi guía">
+  <label class="f">URL del XMLTV (.xml o .xml.gz)</label><input class="in" id="eu" placeholder="https://…">
+  <label class="f">Refrescar cada (horas)</label><input class="in" id="eh" type="number" min="0" value="12" style="max-width:120px">
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="epgadd">${ic('plus')}Añadir</button></div></div>
+  <div class="card"><h3>${ic('fork')}Enlazar canales con la guía</h3><p class="d">Busca por nombre los canales que aún no tienen guía. Respeta lo que hayas asignado a mano.</p><button class="btn" data-act="automap">Enlazar canales</button><div id="amres" class="sub3" style="margin-top:12px"></div></div>`},
+async grupos(){
+  await loadGroups();
+  return `<div class="card"><h3>${ic('tv')}Grupos</h3><p class="d">Activa o desactiva grupos enteros. Un grupo desactivado deja de salir en las listas y guías, y los canales nuevos que lleguen en él también nacen desactivados.</p>
+  <div class="chips" style="margin:0">${S.groups.map(g=>{const on=g.enabled==g.total,off=g.enabled==0;return `<span class="chip ${on?'on':''} ${off?'off':''}" data-act="gtoggle" data-g="${esc(g.name)}" data-on="${on?0:1}" title="${on?'Pulsa para desactivar todo el grupo':'Pulsa para activar todo el grupo'}">${on?'✓':off?'✗':'◐'} ${esc(g.name||'Sin grupo')}<small>${g.enabled}/${g.total}</small></span>`}).join('')}</div></div>`},
+async plex(){
+  const h=S.hd=await jget('/api/hdhr');let xml='';
+  if(h.open){try{const l=await (await fetch('/lineup.json')).json();const m=(l[0]?.URL||'').match(/token=([0-9a-f]+)/);if(m)xml=`${location.origin}/xmltv.xml?token=${m[1]}`}catch{}}
+  const host=new URL(h.address).hostname;
+  return `<div class="card"><h3>${ic('radio')}Plex / HDHomeRun</h3><p class="d">Jineterr se anuncia en tu red como un sintonizador, así que Plex lo encuentra solo y puede ver tus canales.</p>
+  ${row('Anunciar como sintonizador','Sin contraseña, solo dentro de tu red local.',`<div class="sw ${h.open?'on':''}" data-act="hdtoggle" data-on="${h.open?0:1}"></div>`)}
+  ${row('Estado','Lo que ven los dispositivos de tu red.',`<div class="sts"><span class="st"><span class="dot ${h.open?'':'off'}"></span>${h.open?'Visible':'Apagado'}</span><span class="st"><span class="dot ${h.udp_discovery?'':'off'}"></span>UDP 65001</span><span class="st">ID ${esc(h.device_id)}</span></div>`)}
+  ${row('Tipo de fuente','Lo que se declara a Plex. «Antena» usa su guía por país y código postal.',`<div class="seg"><span class="${h.source!=='Cable'?'on':''}" data-act="hdsrc" data-s="Antenna">Antena</span><span class="${h.source==='Cable'?'on':''}" data-act="hdsrc" data-s="Cable">Cable</span></div>`)}
+  ${h.open?row('Dirección manual','Si Plex no lo encuentra solo (puerto 80, o 9192 si no lo has abierto).',fieldCopy(host,200)):''}
+  ${h.open&&xml?row('Guía XMLTV para Plex','Pégala donde Plex pide la guía. Solo sirve para ver canales y leer la guía.',fieldCopy(xml,320)):''}
+  ${row('Token de streams','Regenerarlo obliga a volver a añadir el sintonizador en Plex.',`<button class="btn" data-act="hdregen">Regenerar</button>`)}
+  <div class="warn">${ic('alert')}<div>Mientras esté activado, cualquiera de tu red puede ver los canales sin contraseña. Desactívalo si algún día expones el puerto fuera de casa. Para el descubrimiento automático el contenedor necesita <code>--network host</code>.</div></div></div>`},
+async usuarios(){
+  const us=await jget('/api/users');
+  return `<div class="card"><h3>${ic('users')}Usuarios</h3><p class="d">Los usuarios normales ven y reproducen; solo los administradores editan.</p>
+  ${us.map(u=>`<div class="item"><div class="l"><b>${esc(u.username)}${u.admin?' <span class="tg v">admin</span>':''}</b></div><div class="acts"><button class="btn sm" data-act="userpw" data-id="${u.id}" data-n="${esc(u.username)}">${ic('key')}Contraseña</button>${u.id==S.me.id?'':`<button class="btn sm bad" data-act="userdel" data-id="${u.id}" data-n="${esc(u.username)}">${ic('trash')}</button>`}</div></div>`).join('')}</div>
+  <div class="card"><h3>${ic('plus')}Nuevo usuario</h3>
+  <div class="two"><div><label class="f">Usuario</label><input class="in" id="nu" autocomplete="off"></div><div><label class="f">Contraseña (mín. 6)</label><input class="in" id="np" type="password" autocomplete="new-password"></div></div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="na"> Administrador</label>
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="useradd">${ic('plus')}Crear</button></div></div>`},
+async limites(){
+  await loadCfg();const c=S.cfg;
+  return `<div class="card"><h3>${ic('gauge')}Límites</h3><p class="d">Protege el equipo si hay muchos canales abiertos a la vez. Cuenta un stream por canal y formato en uso (los espectadores del mismo canal comparten uno) más cada catch-up, grabación o timeshift en navegador. Los que ya están viendo no se cortan; las grabaciones programadas también cuentan.</p>
+  ${row('Máximo de streams simultáneos','0 = sin límite',`<input class="in" id="lim" type="number" min="0" max="1000" value="${c.max_streams}" style="width:100px"><button class="btn pri" data-act="limsave">Guardar</button>`)}
+  ${row('En uso ahora','',`<b>${c.active_streams}</b>`)}</div>`},
+async copias(){
+  const bs=await jget('/api/backups');
+  const dt=n=>{const d=n.slice(9,23);return `${d.slice(6,8)}/${d.slice(4,6)}/${d.slice(0,4)} ${d.slice(8,10)}:${d.slice(10,12)} UTC`};
+  return `<div class="card"><h3>${ic('disk')}Copias de seguridad</h3><p class="d">Automática cada 24 h; se guardan las 10 últimas. Restaurar sustituye canales, cuentas, usuarios y guía, y tendrás que volver a entrar.</p>
+  ${bs.map(b=>`<div class="item"><div class="l"><b>${dt(b.name)}</b><small>${fmtB(b.size)}</small></div><div class="acts"><a class="btn sm" href="/api/backups/${esc(b.name)}/download">${ic('disk')}Descargar</a><button class="btn sm" data-act="bkrest" data-n="${esc(b.name)}">Restaurar</button><button class="btn sm bad" data-act="bkdel" data-n="${esc(b.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay copias.</div>'}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="bkmake">Crear copia ahora</button><label class="btn">Restaurar desde archivo…<input type="file" id="bkf" accept=".db" hidden></label></div></div>`}
+};
+
+/* ---------------- ventanas de canal ---------------- */
+function menuBtn(act,icn,txt,id,extra=''){return `<button class="btn" style="justify-content:flex-start;width:100%;margin-bottom:8px" data-act="${act}" data-id="${id}" ${extra}>${ic(icn)}${txt}</button>`}
+function chMenu(id){
+  const c=chById(id);if(!c)return;
+  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${esc(c.group||'')}${c.has_key?' · ClearKey':''}${c.has_catchup&&c.has_key?' · catch-up':''}</div>
+  ${menuBtn('mplay','play','Ver en directo',id)}${menuBtn('chguide','cal','Guía de este canal',id)}
+  ${S.me.admin?menuBtn('mrec','rec','Grabar ahora…',id):''}
+  ${S.me.timeshift_minutes&&c.has_key?menuBtn('tsh','clock','Ver con retraso (timeshift)…',id):''}
+  ${S.me.admin?menuBtn('srcs','fork',`Fuentes del canal${c.extra_sources?` (${c.extra_sources+1})`:''}`,id)+menuBtn('edit','edit','Editar canal',id):''}`);
+}
+async function chGuide(id){
+  const c=chById(id);const l=await jget(`/api/channels/${id}/guide?hours=24&back=${c.has_catchup?24:0}`);const t=now();
+  modal(`<h3>${esc(c.name)}</h3><div class="sub3">Guía de las próximas 24 h${c.has_catchup?' y de las últimas 24':''}</div>
+  ${l.length?l.map(p=>`<div class="item" style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`).join(''):'<div class="empty">Sin datos de guía para este canal. Asigna un ID de guía en Editar canal.</div>'}`,true);
+}
+function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
+  const days=c.catchup_days||7,cu=c.has_catchup&&c.has_key&&p.start<t-60&&p.start>t-days*86400;
+  const at=`data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title)}"`;
+  if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?'Ver':'Ver desde el principio'}</button>`);
+  if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?'Directo':'Ver en directo'}</button>`);
+  if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':'Grabar'}</button>`);
+  return b.join('')}
+function progModal(id,start,stop){
+  const c=chById(id),p=(S.gData[id]||[]).find(x=>x.start==start&&x.stop==stop);if(!c||!p)return;
+  modal(`<h3>${esc(p.title)}</h3><div class="sub3">${esc(c.name)} · ${fmtDT(p.start)} – ${fmtT(p.stop)}</div><p style="color:#cfd4e3;margin-bottom:6px">${esc(p.desc||'Sin descripción.')}</p><div class="mf" style="justify-content:flex-start">${progActions(c,p)||'<small style="color:var(--mu)">Este programa no se puede ver ni grabar.</small>'}</div>`);
+}
+function editModal(id){
+  const c=chById(id);if(!c)return;
+  modal(`<h3>Editar canal</h3><div class="sub3">Los cambios se conservan al refrescar la lista.</div>
+  <label class="f">Nombre</label><input class="in" id="e-n" value="${esc(c.name)}">
+  <div class="two"><div><label class="f">Grupo</label><input class="in" id="e-g" value="${esc(c.group)}"></div><div><label class="f">Número</label><input class="in" id="e-u" type="number" min="0" value="${c.number??''}"></div></div>
+  <label class="f">ID de guía (vacío = automático${c.tvg_id?`: ${esc(c.tvg_id)}`:''})</label><input class="in" id="e-e" value="${esc(c.epg_id||'')}" placeholder="${esc(c.tvg_id||'')}">
+  <label class="f" style="display:flex;gap:10px;align-items:center"><span class="sw ${c.enabled?'on':''}" id="e-on" data-act="swflip"></span> Canal activo</label>
+  <div class="mf" style="justify-content:space-between"><div style="display:flex;gap:6px"><button class="btn sm" data-act="move" data-id="${id}" data-d="-1" title="Subir en el orden">${ic('up')}</button><button class="btn sm" data-act="move" data-id="${id}" data-d="1" title="Bajar en el orden">${ic('down')}</button></div><div style="display:flex;gap:8px"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="esave" data-id="${id}">Guardar</button></div></div>`);
+}
+async function srcModal(id){
+  const c=chById(id),l=await jget(`/api/channels/${id}/sources`);
+  modal(`<h3>Fuentes de ${esc(c.name)}</h3><div class="sub3">Se prueban por orden; una que falla se aparta 90 s. Solo cuentan las que llevan clave ClearKey.</div>
+  ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?'Principal':esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':'sin clave (solo redirige)'}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">Hacer principal</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">Separar fusionados</button>`:''}</div></div>`).join('')}
+  <h3 style="margin-top:16px;font-size:15px">Añadir una fuente</h3>
+  <label class="f">URL del MPD</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">Clave KID:KEY</label><input class="in" id="s-k"></div><div><label class="f">Etiqueta</label><input class="in" id="s-l"></div></div>
+  <div class="mf"><button class="btn pri" data-act="sadd" data-ch="${id}">${ic('plus')}Añadir</button></div>`,true);
+}
+</script>
+<script>
+/* ---------------- acciones ---------------- */
+const A={
+nav:(d)=>go(d.v,d.sub),
+sub:(d)=>{S.sub=d.s;history.replaceState(null,'','#ajustes/'+S.sub);renderAjustes()},
+grp:(d)=>{S.group=d.g;renderCanales()},
+ggrp:(d)=>{S.gGroup=d.g;renderGuia()},
+logout:safe(async()=>{await fetch('/api/logout',{method:'POST'});location.reload()}),
+mclose:()=>mclose(false),mok:()=>mclose(true),
+copy:(d)=>copy(d.t),
+swflip:(d,t)=>t.classList.toggle('on'),
+play:(d)=>{mclose();startPlay({kind:'live',id:+d.id,src:`/play/${d.id}`})},
+mplay:(d)=>A.play(d),
+stop:()=>stopPlay(),
+chmenu:(d)=>chMenu(+d.id),
+chguide:safe(async(d)=>chGuide(+d.id)),
+prog:(d)=>progModal(+d.id,+d.start,+d.stop),
+pcu:(d)=>{mclose();playCatch(+d.id,+d.start,+d.stop,0,d.t)},
+cuj:(d)=>{const p=S.play;if(p?.kind==='catch')playCatch(p.id,p.start,p.stop,cuPos()+(+d.d),p.title)},
+gshift:(d)=>{S.gFrom+=+d.d;renderGuia()},
+gnow:()=>{S.gFrom=gAlign();renderGuia()},
+tsh:safe(async(d)=>{const max=S.me.timeshift_minutes;const m=await askNum('¿Cuántos minutos atrás?',Math.min(5,max),{sub:`Máximo ${max}. Solo hay lo emitido desde que alguien abrió el canal.`});if(m>0)startPlay({kind:'back',id:+d.id,min:m,src:`/timeshift/${d.id}/play?back=${Math.round(Math.min(m,max)*60)}`})}),
+rec:safe(async(d)=>{const m=await askNum('¿Cuántos minutos grabar desde ahora?',30);if(m>0){const t=now();await jpost('/api/recordings',{channel_id:+d.id,start:t,stop:t+m*60,title:''});toast('Grabación programada','ok');await loadRecs();render()}}),
+mrec:(d)=>A.rec(d),
+prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t});toast('Grabación programada','ok');await loadRecs();render()}),
+rplay:(d)=>{const r=S.recs.find(x=>x.id==d.id);if(r)startPlay({kind:'rec',id:0,title:r.title,src:`/recordings/${r.id}/play`})},
+rstop:safe(async(d)=>{await jpost(`/api/recordings/${d.id}/stop`);await loadRecs();render()}),
+rdel:safe(async(d)=>{if(await ask('¿Borrar la grabación y su archivo?',{ok:'Borrar',bad:true})){await jpost(`/api/recordings/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
+edit:(d)=>editModal(+d.id),
+esave:safe(async(d)=>{const n=parseInt($('#e-u').value);await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,enabled:$('#e-on').classList.contains('on')},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast('Guardado','ok');render()}),
+move:safe(async(d)=>{const ids=S.chs.map(c=>c.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost('/api/channels/reorder',ids);await loadChannels();render();toast('Orden cambiado','ok')}),
+srcs:safe(async(d)=>srcModal(+d.id)),
+sadd:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/sources`,{url:$('#s-u').value,key:$('#s-k').value,label:$('#s-l').value});await loadChannels();render();await srcModal(+d.ch);toast('Fuente añadida','ok')}),
+sdel:safe(async(d)=>{await jpost(`/api/sources/${d.id}`,undefined,'DELETE');await loadChannels();render();await srcModal(+d.ch)}),
+spro:safe(async(d)=>{await jpost(`/api/sources/${d.id}/promote`);await loadChannels();render();await srcModal(+d.ch)}),
+sunm:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/unmerge`);await loadChannels();render();await srcModal(+d.ch)}),
+/* ajustes */
+pwmodal:()=>modal(`<h3>Cambiar contraseña</h3><label class="f">Contraseña actual</label><input class="in" id="p0" type="password" autocomplete="current-password"><label class="f">Nueva (mín. 6)</label><input class="in" id="p1" type="password" autocomplete="new-password"><label class="f">Repetir la nueva</label><input class="in" id="p2" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="pwsave">Guardar</button></div>`),
+pwsave:safe(async()=>{if($('#p1').value!==$('#p2').value)throw new Error('Las dos contraseñas nuevas no coinciden');await jpost('/api/me/password',{old:$('#p0').value,new:$('#p1').value});mclose();toast('Contraseña cambiada. Vuelve a entrar.','ok');setTimeout(()=>location.reload(),1500)}),
+tokregen:safe(async()=>{if(await ask('¿Regenerar tu token?',{sub:'Las direcciones que ya hayas copiado dejarán de funcionar.',ok:'Regenerar',bad:true})){const r=await jpost('/api/me/token');S.me.api_token=r.api_token;toast('Token regenerado','ok');renderAjustes()}}),
+accadd:safe(async()=>{const b={name:$('#an').value||'Lista',refresh_hours:+$('#ah').value||0};if($('#at').value.trim())b.text=$('#at').value;else b.url=$('#au').value;const r=await jpost('/api/accounts',b);toast(`Importada: ${r.result.added} nuevos, ${r.result.updated} actualizados`,'ok');await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
+accref:safe(async(d)=>{const r=await jpost(`/api/accounts/${d.id}/refresh`);toast(`Refrescada: ${r.added} nuevos, ${r.updated} actualizados, ${r.removed} quitados`,'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
+acctext:(d)=>modal(`<h3>Actualizar la lista</h3><div class="sub3">Pega el contenido nuevo del M3U. Se conservan tus ediciones.</div><textarea class="in" id="ut" style="min-height:180px"></textarea><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="acttsave" data-id="${d.id}">Actualizar</button></div>`),
+acttsave:safe(async(d)=>{const r=await fetch(`/api/accounts/${d.id}/text`,{method:'POST',body:$('#ut').value});if(!r.ok)throw new Error(await r.text());const j=await r.json();mclose();toast(`Actualizada: ${j.added} nuevos, ${j.updated} actualizados, ${j.removed} quitados`,'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
+accdel:safe(async(d)=>{if(await ask(`¿Borrar la lista «${d.n}» y sus canales?`,{ok:'Borrar',bad:true})){await jpost(`/api/accounts/${d.id}`,undefined,'DELETE');await Promise.all([loadChannels(),loadGroups()]);render()}}),
+merge:safe(async()=>{if(!await ask('¿Fusionar canales duplicados?',{sub:'Los canales con el mismo nombre pasan a ser fuentes alternativas de uno solo. Se puede deshacer canal a canal.',ok:'Fusionar'}))return;const r=await jpost('/api/channels/merge-duplicates');toast(r.merged?`${r.merged} canales fusionados en ${r.groups.length}`:'No hay duplicados que fusionar','ok');await loadChannels();render()}),
+epgadd:safe(async()=>{const r=await jpost('/api/epg/sources',{name:$('#en').value||'Guía',url:$('#eu').value,refresh_hours:+$('#eh').value||0});toast(`Importados ${r.programmes} programas`,'ok');await Promise.all([loadChannels(),loadNow()]);render()}),
+epgref:safe(async(d)=>{const r=await jpost(`/api/epg/sources/${d.id}/refresh`);toast(`${r.programmes} programas`,'ok');await loadNow();render()}),
+epgdel:safe(async(d)=>{if(await ask('¿Borrar esta guía?',{ok:'Borrar',bad:true})){await jpost(`/api/epg/sources/${d.id}`,undefined,'DELETE');await loadNow();render()}}),
+automap:safe(async()=>{const j=await jpost('/api/epg/automap');await Promise.all([loadChannels(),loadNow()]);$('#amres').innerHTML=`<b>${j.matched}</b> enlazados (${j.approx.length} aproximados), ${j.already} ya tenían guía, ${j.unmatched.length} sin guía.`+(j.approx.length?`<br>Aproximados: ${j.approx.map(esc).join('; ')}`:'')+(j.unmatched.length?`<br>Sin guía: ${j.unmatched.slice(0,30).map(esc).join(', ')}${j.unmatched.length>30?'…':''}`:'')}),
+gtoggle:safe(async(d)=>{await jpost('/api/groups',{name:d.g,enabled:d.on==='1'});await Promise.all([loadChannels(),loadGroups()]);render()}),
+hdtoggle:safe(async(d)=>{await jpost('/api/hdhr',{open:d.on==='1'});S.hd=await jget('/api/hdhr');render()}),
+hdsrc:safe(async(d)=>{await jpost('/api/hdhr',{source:d.s});renderAjustes()}),
+hdregen:safe(async()=>{if(await ask('¿Regenerar el token de streams?',{sub:'Tendrás que volver a añadir el sintonizador en Plex y cambiar la dirección de la guía.',ok:'Regenerar',bad:true})){await jpost('/api/hdhr',{regenerate_token:true});toast('Token regenerado','ok');renderAjustes()}}),
+useradd:safe(async()=>{await jpost('/api/users',{username:$('#nu').value,password:$('#np').value,admin:$('#na').checked});toast('Usuario creado','ok');renderAjustes()}),
+userdel:safe(async(d)=>{if(await ask(`¿Borrar al usuario «${d.n}»?`,{ok:'Borrar',bad:true})){await jpost(`/api/users/${d.id}`,undefined,'DELETE');renderAjustes()}}),
+userpw:(d)=>modal(`<h3>Contraseña de ${esc(d.n)}</h3><label class="f">Nueva contraseña (mín. 6)</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">Guardar</button></div>`),
+userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast('Contraseña cambiada','ok')}),
+limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast('Guardado','ok');renderAjustes();renderStatus()}),
+bkmake:safe(async()=>{await jpost('/api/backups');toast('Copia creada','ok');renderAjustes()}),
+bkdel:safe(async(d)=>{if(await ask('¿Borrar esta copia?',{ok:'Borrar',bad:true})){await jpost(`/api/backups/${d.n}`,undefined,'DELETE');renderAjustes()}}),
+bkrest:safe(async(d)=>{if(await ask('¿Restaurar esta copia?',{sub:'Se sustituirán TODOS los datos actuales por los de la copia.',ok:'Restaurar',bad:true})){await jpost(`/api/backups/${d.n}/restore`);location.reload()}}),
+};
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=A[t.dataset.act];if(f){f(t.dataset,t,e)}});
+document.addEventListener('change',async e=>{
+  if(e.target.id==='bkf'){const f=e.target.files[0];if(!f)return;if(!await ask(`¿Restaurar desde ${f.name}?`,{sub:'Se sustituirán TODOS los datos actuales.',ok:'Restaurar',bad:true})){e.target.value='';return}
+    const r=await fetch('/api/backup/restore',{method:'POST',body:f});if(r.ok)location.reload();else{toast(await r.text(),'err');e.target.value=''}}
+});
+$('#q').addEventListener('input',e=>{S.q=e.target.value;if(S.view==='canales')renderList();else if(S.view==='guia')renderGuia()});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('#modal').classList.contains('on'))mclose(false);
+  if(e.key==='/'&&!/input|textarea|select/i.test(document.activeElement?.tagName||'')&&!$('#modal').classList.contains('on')){e.preventDefault();$('#q').focus()}
+  if(e.key==='Enter'&&$('#modal').classList.contains('on')&&document.activeElement?.id==='mn'){A.mok()}
+});
+
+/* ---------------- refrescos periódicos ---------------- */
+function startTimers(){
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecs();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{await loadNow();if(S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||''))renderList();if(S.view==='guia')renderGuia()}catch{}},60000);
+}
+init();
+</script>
+</body></html>

@@ -1,0 +1,31 @@
+[package]
+name = "jineterr"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes = "0.8"
+argon2 = { version = "0.5", features = ["std", "password-hash"] }
+axum = "0.8.9"
+bytes = "1.12.2"
+crc32fast = "1.5.6"
+ctr = "0.9"
+flate2 = "1.1.11"
+futures-util = "0.3.34"
+if-addrs = "0.16.0"
+password-hash = { version = "0.5", features = ["getrandom"] }
+quick-xml = "0.37"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+roxmltree = "0.21.2"
+rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+sha2 = "0.10"
+socket2 = { version = "0.6.5", features = ["all"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
