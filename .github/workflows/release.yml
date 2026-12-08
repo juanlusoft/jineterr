@@ -45,20 +45,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Imagen Docker
-        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
+          load: true
           tags: |
             jineterr:latest
             ${{ env.IMAGE }}:latest
           labels: |
             org.opencontainers.image.source=https://github.com/juanlusoft/jineterr
             org.opencontainers.image.version=${{ env.VERSION }}
-          outputs: |
-            type=docker
-            type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ env.PUBLISH }}
+      # Publicación por digest, sin etiquetas (una imagen etiquetada no se puede empujar por digest):
+      # reutiliza la caché del paso anterior y el manifiesto final pone las etiquetas.
+      - name: Publicar en GHCR por digest
+        id: build
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/juanlusoft/jineterr
+            org.opencontainers.image.version=${{ env.VERSION }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
       - name: Binario y suma
         run: |
           id=$(docker create jineterr:latest)
