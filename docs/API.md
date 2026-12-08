@@ -1414,7 +1414,7 @@ Cualquier ruta que no exista responde `404` sin cuerpo. Con el HDHomeRun abierto
 
 ## Tabla de rutas
 
-Las 82 combinaciones de método y ruta del código: 75 en el puerto principal y 7 en el puerto de `--hdhr-port`.
+Las 90 combinaciones de método y ruta del código: 83 en el puerto principal y 7 en el puerto de `--hdhr-port`.
 
 | Método | Ruta | Acceso | Puerto |
 |---|---|---|---|
@@ -1493,6 +1493,14 @@ Las 82 combinaciones de método y ruta del código: 75 en el puerto principal y 
 | GET | `/api/sessions` | usuario | principal |
 | GET | `/api/history` | administrador | principal |
 | GET | `/api/history/top` | administrador | principal |
+| GET | `/api/xtream` | usuario | principal |
+| POST | `/api/xtream` | administrador | principal |
+| POST | `/api/xtream/probe` | administrador | principal |
+| GET | `/player_api.php` | credenciales en la URL (si Xtream está activado) | principal |
+| GET | `/get.php` | credenciales en la URL (si Xtream está activado) | principal |
+| GET | `/xmltv.php` | credenciales en la URL (si Xtream está activado) | principal |
+| GET | `/live/{usuario}/{contraseña}/{id}.ts` | credenciales en la URL (si Xtream está activado) | principal |
+| GET | `/timeshift/{usuario}/{contraseña}/{minutos}/{inicio}/{id}.ts` | credenciales en la URL (si Xtream está activado) | principal |
 | GET | `/discover.json` | público (si HDHomeRun abierto) | --hdhr-port |
 | GET | `/lineup.json` | público (si HDHomeRun abierto) | --hdhr-port |
 | GET | `/lineup_status.json` | público (si HDHomeRun abierto) | --hdhr-port |
@@ -1554,3 +1562,103 @@ Cuerpo de regla: `name` (opcional), `channel_id` (`null` = cualquier canal), `mo
 Cada ~10 minutos y tras cada refresco de una guía, el servidor mira los programas que empiezan en las próximas 48 h y crea las grabaciones que falten (máximo 200 por pasada, los más próximos primero), con la regla en `rule_id`. El mismo programa nunca se programa dos veces. Después aplica la retención: borra fila y archivo de las grabaciones terminadas (`done` o `stopped`) más antiguas que `retention_days` o más allá de `keep_last` de su regla; nunca toca una programada o en curso y solo borra archivos dentro de la carpeta de grabaciones.
 
 `POST /api/recordings` admite además `guide` (`true`: `start` y `stop` son los del programa y se les aplican los márgenes globales), `pad_before` y `pad_after` (0–60, para ese programa). Las grabaciones listadas incluyen `rule_id`, `prog_start` (inicio del programa sin márgenes), `pad_before` y `pad_after`.
+
+
+---
+
+## Xtream Codes (H3)
+
+Compatibilidad con el protocolo Xtream Codes para **TV en directo**, para que aplicaciones como TiviMate o IPTV Smarters entren con la dirección del servidor, un usuario y una contraseña de Jineterr. No hay películas ni series: esas acciones devuelven listas vacías.
+
+**Está apagado por defecto.** El protocolo pone la contraseña dentro de las URL de cada canal, así que puede acabar en historiales, registros de proxys inversos y listas M3U. Mientras `xtream_enabled` no sea `1`, todas las rutas de esta sección (salvo las de ajustes) responden `404`. Si el servidor sale de tu red, úsalo detrás de HTTPS.
+
+### Ajustes (interfaz)
+
+| Método | Ruta | Significado |
+|---|---|---|
+| GET | `/api/xtream` | Cualquier usuario con sesión. `{ "enabled": false, "server": "http://host:9192", "username": "ana", "formats": ["ts"] }`. |
+| POST | `/api/xtream` | Administrador. Cuerpo `{ "enabled": true }`. Guarda el ajuste global `xtream_enabled` y vacía la caché de credenciales. Devuelve lo mismo que el GET. |
+| POST | `/api/xtream/probe` | Administrador. Prepara una cuenta de entrada (ver más abajo). |
+
+### Autenticación
+
+El usuario y la contraseña van en la URL (`username=` y `password=`, o dentro de la ruta), que es como funciona el protocolo. Son los de la cuenta de Jineterr, con sus límites: grupos visibles, streams simultáneos y caducidad. Las cuentas caducadas no entran. Jineterr no tiene usuarios «deshabilitados», así que el estado `Disabled` del protocolo no se usa.
+
+- Credenciales incorrectas: `player_api.php` responde `200` con `{"user_info":{"auth":0}}`; `get.php`, `xmltv.php` y los streams, `401`.
+- Cuenta caducada: `player_api.php` responde `{"user_info":{"auth":0,"status":"Expired","exp_date":"…"}}`; el resto, `403`.
+- Más de 10 fallos en 5 minutos desde la misma IP con el mismo usuario: `429` (el mismo registro y el mismo límite que `POST /api/login`). Cada fallo tarda además 0,6 s en responder.
+- Verificar argon2 en cada petición sería caro, así que hay una caché en memoria de credenciales ya verificadas: clave SHA-256 de usuario y contraseña (la contraseña no se guarda), vida de 5 minutos, 1000 entradas como máximo. Cada acierto se vuelve a comprobar contra la base de datos (el usuario sigue existiendo y el hash de su contraseña no ha cambiado), de modo que cambiar la contraseña, borrar al usuario o cambiarle los límites o la caducidad surte efecto al instante.
+- Jineterr no escribe las contraseñas ni estas URL en ningún registro.
+
+### GET /player_api.php
+
+Parámetros de consulta: `username`, `password`, `action` (opcional) y los propios de cada acción. Siempre `200` con JSON, salvo `404` si está apagado y `429` si está bloqueado.
+
+Sin `action`:
+
+```json
+{
+  "user_info": {
+    "username": "ana", "password": "…", "message": "", "auth": 1, "status": "Active",
+    "exp_date": "1893456000", "is_trial": "0", "active_cons": "1", "max_connections": "2",
+    "allowed_output_formats": ["ts"]
+  },
+  "server_info": {
+    "url": "tv.ejemplo.com", "port": "443", "https_port": "443", "server_protocol": "https",
+    "rtmp_port": "0", "timezone": "UTC", "timestamp_now": 1796635800, "time_now": "2026-12-07 09:30:00"
+  }
+}
+```
+
+- `exp_date` es `null` si la cuenta no caduca; `max_connections` es el límite de streams del usuario (`"0"` = sin límite); `active_cons`, los streams que tiene abiertos ahora.
+- `allowed_output_formats` solo lista lo que se sirve de verdad: `ts`. No hay HLS (`m3u8`).
+- `url`, `port` y `server_protocol` salen de la cabecera `Host` (o `X-Forwarded-Host` y `X-Forwarded-Proto` detrás de un proxy inverso). Sin puerto explícito se toma el del esquema.
+- Todas las horas del protocolo son UTC (`timezone` es `UTC`).
+
+Acciones:
+
+| `action` | Respuesta |
+|---|---|
+| `get_live_categories` | `[ { "category_id": "1234567", "category_name": "Cine", "parent_id": 0 } ]`: una categoría por grupo con algún canal habilitado que el usuario pueda ver, ordenadas por nombre. Los canales sin grupo van en «Sin grupo». |
+| `get_live_streams` | Lista de canales habilitados y visibles para el usuario; `category_id` (opcional) filtra por categoría. Cada elemento: `num`, `name`, `stream_type` (`"live"`), `stream_id` (id de canal), `stream_icon`, `epg_channel_id`, `added` (`"0"`), `is_adult` (`"0"`), `category_id`, `category_ids`, `custom_sid`, `tv_archive` (`1` si el canal tiene catch-up), `direct_source` (`""`) y `tv_archive_duration` (días de catch-up; 7 si el canal no los declara, 0 si no hay catch-up). |
+| `get_short_epg` | Con `stream_id` y `limit` (por defecto 4, máximo 100): los programas que quedan por emitir (el actual y los siguientes). |
+| `get_simple_data_table` | Con `stream_id`: los programas de 6 horas atrás a 48 horas adelante (máximo 400). |
+| `get_vod_categories`, `get_vod_streams`, `get_series_categories`, `get_series` y cualquier otra | `[]`. |
+
+`get_short_epg` y `get_simple_data_table` responden `{ "epg_listings": [ … ] }` (vacío si el canal no existe, no es visible o no tiene guía). Cada elemento: `id`, `epg_id`, `title` y `description` **en base64**, `lang`, `start` y `end` (`YYYY-MM-DD HH:MM:SS`, UTC), `channel_id`, `start_timestamp`, `stop_timestamp`, `now_playing` y `has_archive` (`1` si el programa ya terminó y el canal tiene catch-up).
+
+**`category_id`**: es un entero positivo de 31 bits derivado del nombre del grupo, así que no cambia al añadir o quitar otros grupos, ni entre reinicios, ni entre usuarios. Se calcula como los 4 primeros bytes del SHA-256 del nombre del grupo (sin espacios sobrantes y en minúsculas) en big endian, con el bit alto a 0 (y 1 si saliera 0). Si dos grupos chocaran (muy improbable), el segundo en orden alfabético de la clave toma el siguiente número libre. Los grupos que solo se diferencian en mayúsculas forman una sola categoría.
+
+`epg_channel_id` es la clave de guía del canal, la misma que usa `tvg-id` en `/playlist.m3u` y el `channel` de `/xmltv.php` (`jineterr.{id}` si el canal no tiene).
+
+### GET /get.php
+
+La misma lista M3U que `/playlist.m3u` (mismos canales visibles, `tvg-id`, `tvg-chno`, `tvg-logo`, `group-title`), pero con las URL de stream en forma Xtream: `http://host:9192/live/{usuario}/{contraseña}/{id}.ts`, con usuario y contraseña codificados en porcentaje. Parámetros: `username`, `password`; `type` y `output` se aceptan y se ignoran (siempre `.ts`). Respuesta `audio/x-mpegurl`. Errores: `401`, `403`, `429`, `404` (apagado).
+
+### GET /xmltv.php
+
+La misma guía que `/xmltv.xml` para los canales visibles del usuario. Parámetros: `username`, `password`. Respuesta `application/xml; charset=utf-8`. Mismos errores.
+
+### GET /live/{usuario}/{contraseña}/{id}.ts
+
+MPEG-TS en directo con el mismo comportamiento que `GET /stream/{id}`: hub compartido, failover entre fuentes, límites de streams (del sistema, de la cuenta de origen y del usuario), grupos visibles, caducidad y redirección directa si está activada. Las sesiones aparecen en las estadísticas y el historial con el método de acceso `Xtream`. `{id}` puede llevar `.ts` o ir sin extensión; con cualquier otra (`.m3u8`…) responde `404`. Usuario y contraseña van codificados en porcentaje en la ruta. Errores: `401`, `403`, `404` (canal desconocido, desactivado o fuera de los grupos del usuario), `429`, `502`, `503`.
+
+No se sirve la forma `/{usuario}/{contraseña}/{id}` (sin `/live`): es una ruta de tres segmentos que podría chocar con las existentes, y las aplicaciones usan la que anuncia `get.php`.
+
+### GET /timeshift/{usuario}/{contraseña}/{minutos}/{inicio}/{id}.ts
+
+Catch-up en la forma Xtream: `{minutos}` de duración (1–360) desde `{inicio}`, con formato `YYYY-MM-DD:HH-MM` (admite segundos: `YYYY-MM-DD:HH-MM-SS`) y **en UTC**, la zona que declara `server_info`. Equivale a `GET /catchup/{id}` con `start` y `end`: usa la plantilla de catch-up del canal y las mismas comprobaciones (máximo 6 horas y límite de días del operador; `400` con el motivo si no se cumplen o si el canal no tiene catch-up). No choca con `/timeshift/{id}` ni con `/timeshift/{id}/play`: tienen otro número de segmentos.
+
+### Entrada: un proveedor Xtream como cuenta
+
+`POST /api/xtream/probe` (administrador). Cuerpo: `{ "server": "http://proveedor:8080", "username": "…", "password": "…" }`. El servidor puede escribirse sin `http://` y con o sin barra final; si se pega una dirección completa (`…/get.php?…`, `…/player_api.php?…`, `…/c`) se recorta a la base. Respuesta:
+
+```json
+{
+  "m3u_url": "http://proveedor:8080/get.php?username=…&password=…&type=m3u_plus&output=ts",
+  "xmltv_url": "http://proveedor:8080/xmltv.php?username=…&password=…",
+  "reachable": true, "max_connections": 2, "status": "Active", "exp_date": 1893456000
+}
+```
+
+Usuario y contraseña se codifican en porcentaje (cualquier carácter vale). Si el `player_api.php` del proveedor responde, se devuelven sus `max_connections` (si son más de 0, con tope de 1000), `status` y `exp_date`; si responde `auth: 0`, `400` con el motivo; si no responde, `reachable` es `false` y el resto `null`, pero las direcciones valen igual. No se crea nada: la interfaz usa `m3u_url` como URL de una cuenta normal (`POST /api/accounts`, con `max_streams` relleno con `max_connections` si no se indica otro) y, si se pide, `xmltv_url` como fuente de guía (`POST /api/epg/sources`). Así el refresco, las reglas y los límites de la cuenta funcionan como siempre.

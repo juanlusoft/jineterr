@@ -513,7 +513,7 @@ function renderRecList(){
 }
 
 /* ---------------- ajustes ---------------- */
-const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
+const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['xtream','Xtream Codes','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
 const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
 const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
 async function renderAjustes(){
@@ -545,11 +545,12 @@ async estadisticas(){
   <div id="st-hist">${histHtml(rows)}</div></div>`},
 async cuenta(){
   const t=S.me.api_token,o=location.origin;
+  const xt=await jget('/api/xtream').catch(()=>null);
   return `<div class="card"><h3>${ic('users')}Mi cuenta</h3><p class="d">Sesión iniciada como <b>${esc(S.me.username)}</b> (${S.me.admin?'administrador':'usuario'}).</p>
   ${row('Contraseña','Mínimo 6 caracteres.',`<button class="btn" data-act="pwmodal">Cambiar contraseña</button>`)}
   ${row('Token personal','Va dentro de las direcciones de abajo. Regenerarlo invalida las que ya hayas copiado.',`<button class="btn" data-act="tokregen">Regenerar</button>`)}</div>
   <div class="card"><h3>${ic('list')}Direcciones para tus reproductores</h3><p class="d">Para VLC, Plex, Jellyfin o cualquier aplicación de listas IPTV. Añade <code>&amp;group=Cine,Noticias</code> a la lista para filtrar por grupo.</p>
-  ${row('Lista M3U','',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row('Guía XMLTV','',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row('HDHomeRun (con token)','Para Jellyfin/Emby. Plex tiene su apartado.',fieldCopy(`${o}/hdhr/${t}`,300))}</div>`},
+  ${row('Lista M3U','',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row('Guía XMLTV','',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row('HDHomeRun (con token)','Para Jellyfin/Emby. Plex tiene su apartado.',fieldCopy(`${o}/hdhr/${t}`,300))}${xt&&xt.enabled?row('Xtream Codes','Servidor para TiviMate, IPTV Smarters y similares; usuario y contraseña, los de tu cuenta.',fieldCopy(o,300)):''}</div>`},
 async listas(){
   S.accs=await jget('/api/accounts');
   return `<div class="card"><h3>${ic('list')}Listas M3U</h3><p class="d">Las listas de canales. Al refrescarlas se conservan tus ediciones (nombres, grupos, orden…).</p>
@@ -557,8 +558,13 @@ async listas(){
     <div class="acts"><button class="btn sm" data-act="accedit" data-id="${a.id}">${ic('edit')}Ajustes</button>${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}Refrescar</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}Actualizar texto</button>`}<button class="btn sm" data-act="accrules" data-id="${a.id}" data-n="${esc(a.name)}">${ic('list')}Reglas</button><button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay listas.</div>'}</div>
   <div class="card"><h3>${ic('plus')}Añadir una lista</h3>
   <label class="f">Nombre</label><input class="in" id="an" placeholder="Mi lista">
-  <label class="f">URL de la lista (.m3u)</label><input class="in" id="au" placeholder="http://…">
-  <label class="f">…o pega aquí el contenido del M3U</label><textarea class="in" id="at"></textarea>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axt" data-act="axtmode"> Es un proveedor Xtream Codes (servidor, usuario y contraseña)</label>
+  <div id="axt-box" style="display:none"><label class="f">Servidor (http://dirección:puerto)</label><input class="in" id="axs" placeholder="http://proveedor.ejemplo:8080" autocomplete="off">
+  <div class="two"><div><label class="f">Usuario</label><input class="in" id="axu" autocomplete="off"></div><div><label class="f">Contraseña</label><input class="in" id="axp" type="password" autocomplete="new-password"></div></div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axe" checked> Añadir también su guía XMLTV como fuente de EPG</label>
+  <p class="d">Se guarda como una lista normal con la dirección de descarga del proveedor. Si su servidor responde, el máximo de streams se rellena con las conexiones que te concede (salvo que pongas uno abajo).</p></div>
+  <div id="am3u-box"><label class="f">URL de la lista (.m3u)</label><input class="in" id="au" placeholder="http://…">
+  <label class="f">…o pega aquí el contenido del M3U</label><textarea class="in" id="at"></textarea></div>
   <label class="f">Refrescar cada (horas, 0 = manual; solo con URL)</label><input class="in" id="ah" type="number" min="0" value="0" style="max-width:120px">
   <label class="f">Máximo de streams simultáneos de esta lista (0 = sin límite)</label><input class="in" id="am" type="number" min="0" max="1000" value="0" style="max-width:120px">
   <label class="f">User-Agent (vacío = el de navegador por defecto)</label><input class="in" id="aua" maxlength="256" placeholder="VLC/3.0.20 LibVLC/3.0.20">
@@ -595,6 +601,11 @@ async plex(){
   ${h.open&&xml?row('Guía XMLTV para Plex','Pégala donde Plex pide la guía. Solo sirve para ver canales y leer la guía.',fieldCopy(xml,320)):''}
   ${row('Token de streams','Regenerarlo obliga a volver a añadir el sintonizador en Plex.',`<button class="btn" data-act="hdregen">Regenerar</button>`)}
   <div class="warn">${ic('alert')}<div>Mientras esté activado, cualquiera de tu red puede ver los canales sin contraseña. Desactívalo si algún día expones el puerto fuera de casa. Para el descubrimiento automático el contenedor necesita <code>--network host</code>.</div></div></div>`},
+async xtream(){
+  const x=await jget('/api/xtream');
+  return `<div class="card"><h3>${ic('radio')}Xtream Codes</h3><p class="d">Permite entrar desde aplicaciones como TiviMate o IPTV Smarters con la dirección del servidor, tu usuario y tu contraseña de Jineterr. Solo TV en directo (sin películas ni series).</p>
+  ${row('Activar Xtream Codes','Apagado por defecto: este protocolo pone la contraseña dentro de las direcciones de los canales, así que puede acabar en historiales y registros de proxys. Si el servidor sale de tu red, úsalo con HTTPS.',`<div class="sw ${x.enabled?'on':''}" data-act="xttoggle" data-on="${x.enabled?0:1}"></div>`)}
+  ${x.enabled?row('Servidor','La dirección que se escribe en la aplicación.',fieldCopy(x.server,260))+row('Usuario y contraseña','Los de tu cuenta de Jineterr; cada usuario entra con los suyos y con sus límites.',`<b>${esc(x.username)}</b>`)+row('Formato','Solo MPEG-TS (.ts). No hay HLS (.m3u8).','<b>ts</b>')+`<div class="warn">${ic('alert')}<div>Las cuentas caducadas no entran. Los fallos de contraseña se frenan igual que en el acceso a la web.</div></div>`:''}</div>`},
 async usuarios(){
   const us=await jget('/api/users');
   return `<div class="card"><h3>${ic('users')}Usuarios</h3><p class="d">Los usuarios normales ven y reproducen; solo los administradores editan.</p>
@@ -787,7 +798,9 @@ sunm:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/unmerge`);await loadChan
 pwmodal:()=>modal(`<h3>Cambiar contraseña</h3><label class="f">Contraseña actual</label><input class="in" id="p0" type="password" autocomplete="current-password"><label class="f">Nueva (mín. 6)</label><input class="in" id="p1" type="password" autocomplete="new-password"><label class="f">Repetir la nueva</label><input class="in" id="p2" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="pwsave">Guardar</button></div>`),
 pwsave:safe(async()=>{if($('#p1').value!==$('#p2').value)throw new Error('Las dos contraseñas nuevas no coinciden');await jpost('/api/me/password',{old:$('#p0').value,new:$('#p1').value});mclose();toast('Contraseña cambiada. Vuelve a entrar.','ok');setTimeout(()=>location.reload(),1500)}),
 tokregen:safe(async()=>{if(await ask('¿Regenerar tu token?',{sub:'Las direcciones que ya hayas copiado dejarán de funcionar.',ok:'Regenerar',bad:true})){const r=await jpost('/api/me/token');S.me.api_token=r.api_token;toast('Token regenerado','ok');renderAjustes()}}),
-accadd:safe(async()=>{const b={name:$('#an').value||'Lista',refresh_hours:+$('#ah').value||0,max_streams:+$('#am').value||0,user_agent:$('#aua').value};if($('#at').value.trim())b.text=$('#at').value;else b.url=$('#au').value;const r=await jpost('/api/accounts',b);toast(`Importada: ${r.result.added} nuevos, ${r.result.updated} actualizados`,'ok');await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
+accadd:safe(async()=>{const b={name:$('#an').value||'Lista',refresh_hours:+$('#ah').value||0,max_streams:+$('#am').value||0,user_agent:$('#aua').value};let xe=null;if($('#axt').checked){const p=await jpost('/api/xtream/probe',{server:$('#axs').value,username:$('#axu').value,password:$('#axp').value});b.url=p.m3u_url;if(!b.max_streams&&p.max_connections)b.max_streams=p.max_connections;if($('#axe').checked)xe=p.xmltv_url}else if($('#at').value.trim())b.text=$('#at').value;else b.url=$('#au').value;const r=await jpost('/api/accounts',b);if(xe){try{await jpost('/api/epg/sources',{name:b.name+' (guía)',url:xe,refresh_hours:12})}catch(e){toast('Lista añadida, pero no se pudo añadir su guía: '+(e.message||e),'err')}}toast(`Importada: ${r.result.added} nuevos, ${r.result.updated} actualizados`,'ok');await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
+axtmode:()=>{const x=$('#axt').checked;$('#axt-box').style.display=x?'block':'none';$('#am3u-box').style.display=x?'none':'block'},
+xttoggle:safe(async(d)=>{await jpost('/api/xtream',{enabled:d.on==='1'});renderAjustes()}),
 accedit:(d)=>{const a=S.accs.find(x=>x.id==d.id);if(!a)return;modal(`<h3>Ajustes de la lista</h3><div class="sub3">${esc(a.name)}</div>
   <label class="f">Nombre</label><input class="in" id="ae-n" value="${esc(a.name)}">
   <label class="f">Refrescar cada (horas, 0 = manual; solo con URL)</label><input class="in" id="ae-h" type="number" min="0" value="${a.refresh_hours}" style="max-width:120px">

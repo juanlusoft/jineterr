@@ -21,6 +21,7 @@ use jineterr::{
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::{Arc, Mutex}};
 
+mod h3;
 mod h78;
 
 #[derive(Clone)]
@@ -669,16 +670,19 @@ fn visible(a: &App, u: Option<&User>, group: &Option<String>) -> Vec<Chan> {
     a.db.channels().into_iter().filter(|c| c.enabled && u.is_none_or(|u| chan_ok(u, c)) && (groups.is_empty() || groups.contains(&c.group.to_lowercase()))).collect()
 }
 
+/// Texto M3U de una lista de canales; `url_of` da la URL de stream de cada uno (la de `/playlist.m3u` o la de Xtream).
+fn m3u_text(chans: &[Chan], url_of: &dyn Fn(&Chan) -> String) -> String {
+    let mut out = String::from("#EXTM3U\n");
+    for c in chans {
+        let num = c.number.map(|n| format!(" tvg-chno=\"{n}\"")).unwrap_or_default();
+        out += &format!("#EXTINF:-1 tvg-id=\"{}\"{num} tvg-logo=\"{}\" group-title=\"{}\",{}\n{}\n", dummy_key(c), c.logo, c.group, c.name, url_of(c));
+    }
+    out
+}
+
 async fn playlist(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
     let base = base_url(&h);
-    let mut out = String::from("#EXTM3U\n");
-    for c in visible(&a, Some(&u), &q.group) {
-        let num = c.number.map(|n| format!(" tvg-chno=\"{n}\"")).unwrap_or_default();
-        out += &format!(
-            "#EXTINF:-1 tvg-id=\"{}\"{num} tvg-logo=\"{}\" group-title=\"{}\",{}\n{base}/stream/{}?token={}\n",
-            dummy_key(&c), c.logo, c.group, c.name, c.id, u.api_token
-        );
-    }
+    let out = m3u_text(&visible(&a, Some(&u), &q.group), &|c: &Chan| format!("{base}/stream/{}?token={}", c.id, u.api_token));
     ([(header::CONTENT_TYPE, "audio/x-mpegurl")], out)
 }
 
@@ -1692,6 +1696,7 @@ async fn main() {
         .route("/stream/{id}", get(play_ts))
         .route("/play/{id}", get(play_mp4))
         .merge(h78::routes())
+        .merge(h3::api_routes())
         .layer(middleware::from_fn_with_state(app.clone(), require_auth));
     let router = Router::new()
         .route("/", get(ui))
@@ -1705,6 +1710,7 @@ async fn main() {
         .route("/lineup_status.json", get(hdhr_root))
         .route("/device.xml", get(hdhr_root))
         .route("/lineup.post", get(hdhr_root).post(hdhr_root))
+        .merge(h3::routes())
         .merge(protected)
         .fallback(unknown)
         .with_state(app);
