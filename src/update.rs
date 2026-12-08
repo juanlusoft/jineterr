@@ -7,8 +7,14 @@ use std::time::Duration;
 /// Repositorio del que salen las versiones.
 pub const REPO: &str = "juanlusoft/jineterr";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-/// Nombre del binario publicado para esta plataforma (solo se publica Linux x86-64).
-pub const ASSET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) { Some("jineterr-x86_64-linux") } else { None };
+/// Nombre del binario publicado para esta plataforma (solo se publica Linux x86-64 y arm64).
+pub const ASSET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("jineterr-x86_64-linux")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some("jineterr-aarch64-linux")
+} else {
+    None
+};
 const MAX_BINARY: usize = 128 << 20;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -183,14 +189,18 @@ mod tests {
         let body = format!(
             r#"{{"tag_name":"v9.8.7","html_url":"https://github.com/{REPO}/releases/tag/v9.8.7","body":"Novedades",
             "assets":[{{"name":"jineterr-x86_64-linux","browser_download_url":"https://github.com/{REPO}/releases/download/v9.8.7/jineterr-x86_64-linux"}},
-                      {{"name":"jineterr-x86_64-linux.sha256","browser_download_url":"https://github.com/{REPO}/releases/download/v9.8.7/jineterr-x86_64-linux.sha256"}}]}}"#
+                      {{"name":"jineterr-x86_64-linux.sha256","browser_download_url":"https://github.com/{REPO}/releases/download/v9.8.7/jineterr-x86_64-linux.sha256"}},
+                      {{"name":"jineterr-aarch64-linux","browser_download_url":"https://github.com/{REPO}/releases/download/v9.8.7/jineterr-aarch64-linux"}},
+                      {{"name":"jineterr-aarch64-linux.sha256","browser_download_url":"https://github.com/{REPO}/releases/download/v9.8.7/jineterr-aarch64-linux.sha256"}}]}}"#
         );
         let l = parse_release(body.as_bytes()).unwrap();
         assert_eq!((l.version.as_str(), l.notes.as_str()), ("9.8.7", "Novedades"));
         assert_eq!(l.installable(), ASSET.is_some());
         // Una descarga que apunta fuera del repositorio no se acepta.
         let evil = r#"{"tag_name":"v9.8.7","assets":[{"name":"jineterr-x86_64-linux","browser_download_url":"https://example.com/x"},
-            {"name":"jineterr-x86_64-linux.sha256","browser_download_url":"https://example.com/x.sha256"}]}"#;
+            {"name":"jineterr-x86_64-linux.sha256","browser_download_url":"https://example.com/x.sha256"},
+            {"name":"jineterr-aarch64-linux","browser_download_url":"https://example.com/y"},
+            {"name":"jineterr-aarch64-linux.sha256","browser_download_url":"https://example.com/y.sha256"}]}"#;
         assert!(!parse_release(evil.as_bytes()).unwrap().installable());
         assert!(parse_release(b"{}").is_err() && parse_release(br#"{"tag_name":"nightly"}"#).is_err());
     }

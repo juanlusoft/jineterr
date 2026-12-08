@@ -31,9 +31,12 @@ Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están 
 El repositorio trae un [`docker-compose.yml`](docker-compose.yml) listo (red de host, `./data` como volumen, `--hdhr-port 80`, healthcheck):
 
     git clone https://github.com/juanlusoft/jineterr.git && cd jineterr
-    docker compose up -d --build        # compila la imagen desde el código
+    docker compose pull && docker compose up -d     # baja ghcr.io/juanlusoft/jineterr:latest
 
-Si prefieres no compilar, descarga la imagen `linux/amd64` de [Releases](../../releases), cárgala y arranca sin `--build`:
+La imagen está publicada en GHCR para `linux/amd64` y `linux/arm64` (Raspberry Pi 4/5, servidores ARM); Docker elige la tuya.
+Para compilarla tú desde el código: `docker compose up -d --build`.
+
+Sin acceso a GHCR, descarga la imagen `linux/amd64` de [Releases](../../releases), cárgala y arranca sin `--build`:
 
     docker load -i jineterr-docker.tar.gz
     docker compose up -d
@@ -63,28 +66,32 @@ En **Ajustes → Actualización** (solo administradores) Jineterr consulta la ú
 una nueva, el botón «Actualizar» la instala: descarga el binario de la release, comprueba su suma SHA-256 y que arranca, guarda
 antes una copia de seguridad, lo pone en el lugar del actual y se reinicia solo. Los streams en curso se cortan unos segundos.
 
-- Solo hay binario publicado para Linux x86-64. En otras plataformas el panel avisa de la versión nueva pero hay que compilarla.
+- Hay binario publicado para Linux x86-64 y arm64. En otras plataformas el panel avisa de la versión nueva pero hay que compilarla.
 - En Docker el binario nuevo vive dentro del contenedor: si lo recreas (`docker compose up --force-recreate`, `down`/`up`)
-  vuelve la versión de la imagen. Para dejarlo fijo, actualiza también la imagen (`git pull && docker compose up -d --build`).
+  vuelve la versión de la imagen. Para dejarlo fijo, actualiza la imagen: `docker compose pull && docker compose up -d`
+  (o, si compilas tú, `git pull && docker compose up -d --build`).
 - Necesita salida a `api.github.com` y `github.com`. No se comprueba ni se instala nada sin que lo pidas.
 
-Publicar una versión: sube la versión en `Cargo.toml` y empuja la etiqueta `vX.Y.Z`; el flujo `Release` adjunta el binario,
-su `.sha256` y la imagen Docker.
+Publicar una versión: sube la versión en `Cargo.toml` y empuja la etiqueta `vX.Y.Z`; el flujo `Release` adjunta los binarios
+(x86-64 y arm64), sus `.sha256` y la imagen Docker, y publica la imagen multi-arquitectura en GHCR.
 
 ## Docker a mano
+La imagen sale de GHCR (`linux/amd64` y `linux/arm64`); para actualizar: `docker pull ghcr.io/juanlusoft/jineterr:latest`,
+`docker rm -f jineterr` y vuelves a lanzar el `docker run`.
+
 Para que Plex lo descubra solo hace falta red de host (el broadcast UDP no entra en la red puente de Docker) y, opcionalmente, el puerto 80
 que Plex prueba tras descubrir el dispositivo:
 
-    docker run -d --name jineterr --init --restart unless-stopped --network host -v jineterr-data:/data jineterr \
+    docker run -d --name jineterr --init --restart unless-stopped --network host -v jineterr-data:/data ghcr.io/juanlusoft/jineterr:latest \
         --port 9192 --data /data --hdhr-port 80
 
 Sin eso sigue funcionando todo, pero hay que añadir el sintonizador a mano en Plex con `IP:9192`.
 
 Con red puente normal:
-    docker build -t jineterr .
-    docker run -d -p 9192:9192 -v jineterr-data:/data jineterr
+    docker run -d -p 9192:9192 -v jineterr-data:/data ghcr.io/juanlusoft/jineterr:latest
     # con timeshift de 30 min:
-    docker run -d -p 9192:9192 -v jineterr-data:/data jineterr --port 9192 --data /data --timeshift-minutes 30
+    docker run -d -p 9192:9192 -v jineterr-data:/data ghcr.io/juanlusoft/jineterr:latest --port 9192 --data /data --timeshift-minutes 30
+    # compilando tú: docker build -t jineterr .  y usa `jineterr` en lugar de la imagen de GHCR
 Abre `http://servidor:9192` y crea el administrador.
 
 ## Sin Docker (necesita ffmpeg)

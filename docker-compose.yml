@@ -1,7 +1,7 @@
 services:
   jineterr:
-    build: .                        # `docker compose up -d --build` compila desde el código
-    image: jineterr:latest          # o cárgala de Releases con `docker load` y omite --build
+    image: ghcr.io/juanlusoft/jineterr:latest   # `docker compose pull && docker compose up -d` (amd64 y arm64)
+    build: .                        # o `docker compose up -d --build` para compilar desde el código
     container_name: jineterr
     restart: unless-stopped
 
