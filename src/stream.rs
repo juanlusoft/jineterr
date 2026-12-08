@@ -317,7 +317,10 @@ pub fn plain_args(url: &str, fmt: Format, opts: &Opts) -> Result<Vec<String>, St
     a.push("-i".into());
     a.push(url.to_string());
     a.extend(["-map", "0:v:0?", "-map", "0:a:0?"].iter().map(|s| s.to_string()));
-    a.extend(opts.profile.codec_args().iter().map(|s| s.to_string()));
+    // En MP4 fragmentado el audio copiado de un MPEG-TS o HLS no entra tal cual (AAC en ADTS, AC3): ffmpeg
+    // corta a las décimas de segundo. Esa salida es la del reproductor web, así que el audio va siempre a AAC.
+    let profile = if fmt == Format::Mp4 && opts.profile == Profile::Copy { Profile::Audio } else { opts.profile };
+    a.extend(profile.codec_args().iter().map(|s| s.to_string()));
     a.extend(["-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"].iter().map(|s| s.to_string()));
     a.extend(
         match fmt {
@@ -448,6 +451,10 @@ mod tests {
         let r = plain_args("rtsp://cam/1", Format::Mp4, &Opts::default()).unwrap();
         assert!(!r.iter().any(|x| x.starts_with("-reconnect") || x == "-user_agent"), "solo para http");
         assert!(r.iter().any(|x| x == "frag_keyframe+empty_moov+default_base_moof"));
+        // MP4 con perfil «copy»: el vídeo se copia y el audio pasa a AAC; en TS se copia todo.
+        let i = r.iter().position(|x| x == "-c:a").unwrap();
+        assert_eq!((r[i + 1].as_str(), r.contains(&"-c:v".to_string())), ("aac", true));
+        assert!(a.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
         assert!(plain_args("file:///etc/passwd", Format::Ts, &Opts::default()).is_err());
     }
     fn pos(a: &[String], x: &str) -> usize {

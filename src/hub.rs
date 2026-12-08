@@ -620,9 +620,16 @@ impl Hub {
                     _ => *cur = None,
                 }
             }
-            // Fase 2: directo.
+            // Fase 2: directo. La sesión guarda su propio emisor, así que el canal no se cierra solo cuando
+            // ffmpeg muere: hay que mirar también la cancelación o el cliente se quedaría colgado sin datos.
+            let cancel = st._guard.0.cancel.clone();
             loop {
-                match st.rx.recv().await {
+                let next = tokio::select! {
+                    biased;
+                    r = st.rx.recv() => r,
+                    _ = cancel.cancelled() => return None,
+                };
+                match next {
                     Ok(m) => {
                         if st.need_frag {
                             if !m.frag_start {
