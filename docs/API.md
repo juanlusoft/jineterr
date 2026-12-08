@@ -16,7 +16,7 @@ Los errores llevan el código HTTP y, salvo que se indique «sin cuerpo», un te
 |---|---|
 | `400` | Valor no válido (el texto dice cuál). |
 | `401` | `no autenticado` en las rutas protegidas; en el resto, el texto propio de cada ruta. |
-| `403` | `solo para administradores` (texto plano) en las rutas de administrador; `la cuenta ha caducado` en el inicio de sesión. |
+| `403` | `solo para administradores` (texto plano) en las rutas de administrador |
 | `404` | El elemento no existe (o el usuario no puede verlo). Muchos `DELETE` y `PATCH` responden `404` sin cuerpo. |
 | `409` | Conflicto: duplicado, regla de negocio o estado que no lo permite. |
 | `429` | Demasiados intentos de inicio de sesión. |
@@ -99,7 +99,7 @@ Inicia sesión. Acceso: público. Cuerpo: `username` y `password` (strings, obli
 Errores:
 
 - `401` `usuario o contraseña incorrectos`. Un fallo tarda 600 ms en responder. Si el nombre no tiene un formato válido la respuesta es la misma, pero ese intento no cuenta para el límite.
-- `403` `la cuenta ha caducado`: contraseña correcta pero cuenta caducada.
+- Una cuenta caducada responde igual que una contraseña equivocada (`401`) y cuenta como intento fallido.
 - `429` `demasiados intentos, espera unos minutos`. El límite va por pareja IP + usuario (nombre en minúsculas): tras 10 fallos, y durante 300 s desde el primero de la ventana, esa pareja recibe `429` sin que se compruebe la contraseña. Un acierto borra el contador. Si el registro de intentos está lleno (4096 entradas) y no hay entradas caducadas, las parejas nuevas no se registran. Los inicios de sesión de Xtream comparten este registro.
 
 Cada fallo emite el webhook `user.login.failed` (como mucho uno por IP y minuto).
@@ -813,7 +813,7 @@ Compatibilidad con el protocolo Xtream Codes para **TV en directo**, para que Ti
 El usuario y la contraseña van en la URL (`username=` y `password=`, o dentro de la ruta). Son los de la cuenta de Jineterr, con sus límites: grupos visibles, streams simultáneos y caducidad. El estado `Disabled` del protocolo no se usa.
 
 - Credenciales incorrectas: `player_api.php` responde `200` con `{"user_info":{"auth":0}}`; `get.php`, `xmltv.php` y los streams, `401` `usuario o contraseña incorrectos`.
-- Cuenta caducada: `player_api.php` responde `{"user_info":{"auth":0,"status":"Expired","exp_date":"…"}}`; el resto, `403` `la cuenta ha caducado`.
+- Cuenta caducada: la misma respuesta que con credenciales incorrectas (`auth: 0` o `401`), para no confirmar que la contraseña era buena.
 - Más de 10 fallos en 5 minutos desde la misma IP con el mismo usuario: `429` `demasiados intentos, espera unos minutos` (mismo registro y límite que `POST /api/login`). Cada fallo tarda además 0,6 s.
 - Una caché en memoria de credenciales ya verificadas (clave SHA-256 de usuario y contraseña; vida de 5 minutos; 1000 entradas) evita repetir argon2 en cada petición. Cada acierto se vuelve a comprobar contra la base de datos, de modo que cambiar la contraseña, borrar al usuario o cambiar sus límites o caducidad surte efecto al instante.
 - Jineterr no escribe estas URL ni las contraseñas en ningún registro.

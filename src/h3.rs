@@ -56,6 +56,11 @@ pub fn api_routes() -> Router<App> {
 async fn gate(a: &App, peer: SocketAddr, user: &str, pass: &str) -> Result<User, AuthErr> {
     let (db, attempts, ip, u, p) = (a.db.clone(), a.attempts.clone(), peer.ip().to_string(), user.to_string(), pass.to_string());
     let r = tokio::task::spawn_blocking(move || xtream::authenticate(&db, &CACHE, &attempts, &ip, &u, &p, now())).await.unwrap_or(Err(AuthErr::Invalid));
+    // Caducada se trata como credenciales incorrectas (misma respuesta y misma espera).
+    let r = match r {
+        Err(AuthErr::Expired(_)) => Err(AuthErr::Invalid),
+        r => r,
+    };
     // Como en el login: los fallos se frenan un poco.
     if matches!(r, Err(AuthErr::Invalid)) {
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
@@ -66,9 +71,9 @@ async fn gate(a: &App, peer: SocketAddr, user: &str, pass: &str) -> Result<User,
 /// Respuesta de rechazo de las rutas que no son JSON (listas, guía, streams).
 fn refuse(e: AuthErr) -> Response {
     let r = match e {
-        AuthErr::Invalid => (StatusCode::UNAUTHORIZED, "usuario o contraseña incorrectos"),
+        // Caducada = misma respuesta que una contraseña equivocada: no se confirma que la contraseña era buena.
+        AuthErr::Invalid | AuthErr::Expired(_) => (StatusCode::UNAUTHORIZED, "usuario o contraseña incorrectos"),
         AuthErr::Blocked => (StatusCode::TOO_MANY_REQUESTS, "demasiados intentos, espera unos minutos"),
-        AuthErr::Expired(_) => (StatusCode::FORBIDDEN, "la cuenta ha caducado"),
     };
     r.into_response()
 }
@@ -92,8 +97,7 @@ async fn player_api(State(a): State<App>, ConnectInfo(peer): ConnectInfo<SocketA
     let pass = q.password.clone().unwrap_or_default();
     let u = match gate(&a, peer, q.username.as_deref().unwrap_or(""), &pass).await {
         Ok(u) => u,
-        Err(AuthErr::Invalid) => return Json(xtream::auth_fail_json()).into_response(),
-        Err(AuthErr::Expired(e)) => return Json(xtream::expired_json(e)).into_response(),
+        Err(AuthErr::Invalid | AuthErr::Expired(_)) => return Json(xtream::auth_fail_json()).into_response(),
         Err(e @ AuthErr::Blocked) => return refuse(e),
     };
     let at = now();

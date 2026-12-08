@@ -221,13 +221,12 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
             return Err((StatusCode::TOO_MANY_REQUESTS, "demasiados intentos, espera unos minutos".into()));
         }
     }
-    let ok = a.db.user_by_name(&c.username).filter(|u| auth::verify_password(&c.password, &u.hash));
+    // Una cuenta caducada responde igual que una contraseña equivocada (y cuenta como intento fallido):
+    // un mensaje propio confirmaría a quien prueba contraseñas que ha acertado.
+    let ok = a.db.user_by_name(&c.username).filter(|u| auth::verify_password(&c.password, &u.hash) && !u.expired(now()));
     match ok {
         Some(u) => {
             a.attempts.lock().unwrap().remove(&key);
-            if u.expired(now()) {
-                return Err((StatusCode::FORBIDDEN, "la cuenta ha caducado".into()));
-            }
             session_response(&a, &u, &h)
         }
         None => {
@@ -1778,7 +1777,7 @@ async fn main() {
         .route("/api/setup", post(setup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
-        .route("/hdhr/{token}/{file}", get(hdhr))
+        .route("/hdhr/{token}/{file}", get(hdhr).post(hdhr)) // Plex pide lineup.post con POST
         .route("/discover.json", get(hdhr_root))
         .route("/lineup.json", get(hdhr_root))
         .route("/lineup_status.json", get(hdhr_root))
