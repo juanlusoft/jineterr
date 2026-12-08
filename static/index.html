@@ -145,6 +145,10 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
 .pg.now{background:linear-gradient(135deg,#7b61ff33,#35c8ff1c);border-color:#7b61ff88}
 .pg.rec{border-color:#ff5d6c99}.pg.rec small{color:#ff8a95}
 .nowline{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);z-index:3;box-shadow:0 0 12px #ff5d6c88;pointer-events:none}
+.bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:9px 12px;margin-bottom:12px;font-size:13px}
+.bulk label{display:flex;align-items:center;gap:7px;color:var(--mu);cursor:pointer}.bulk b{color:var(--tx)}
+.ck{accent-color:var(--ac);width:16px;height:16px;cursor:pointer;flex:none}
+select.in{appearance:auto}
 .legend{display:flex;gap:18px;color:var(--mu);font-size:12.5px;margin:14px 2px 0;flex-wrap:wrap}
 .legend span{display:flex;align-items:center;gap:7px}.legend i{width:11px;height:11px;border-radius:4px;display:inline-block}
 
@@ -297,6 +301,7 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
     <!-- canales -->
     <section class="view" id="v-canales">
       <div class="chips" id="chips"></div>
+      <div class="bulk adm" id="bulk" hidden></div>
       <div class="cols">
         <div class="list" id="chlist"></div>
         <aside class="player" id="dock">
@@ -326,7 +331,7 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
     </section>
 
     <!-- grabaciones -->
-    <section class="view" id="v-grab"><h2 class="t">Grabaciones</h2><p class="sub">Se programan desde la guía o con «Grabar» en un canal.</p><div id="recs"></div></section>
+    <section class="view" id="v-grab"><h2 class="t">Grabaciones</h2><p class="sub">Se programan desde la guía o con «Grabar» en un canal.</p><div id="recs"></div><div id="dvr" class="adm"></div></section>
 
     <!-- ajustes -->
     <section class="view" id="v-ajustes"><h2 class="t">Ajustes</h2><p class="sub" id="asub"></p>
@@ -348,7 +353,7 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
-const S={me:null,chs:[],accs:[],epgs:[],nn:{},live:{},recs:[],groups:[],cfg:null,hd:null,view:'canales',sub:'cuenta',group:'',q:'',play:null,gFrom:0,gData:{},gGroup:'',rt:0,sessions:[]};
+const S={me:null,chs:[],accs:[],epgs:[],nn:{},live:{},recs:[],groups:[],cfg:null,hd:null,view:'canales',sub:'cuenta',group:'',q:'',play:null,gFrom:0,gData:{},gGroup:'',rt:0,sessions:[],sel:new Set(),rules:[],rr:[],rprev:false};
 S.hq={user:'',channel:''};
 const now=()=>Math.floor(Date.now()/1000);
 const fmtT=t=>new Date(t*1000).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
@@ -378,6 +383,8 @@ function modal(html,wide){$('#modal').innerHTML=`<div class="mb" data-act="mclos
 function mclose(v=false){const r=mres;mres=null;if(r)r(v);$('#modal').classList.remove('on');$('#modal').innerHTML=''}
 function ask(msg,{ok='Aceptar',bad=false,sub=''}={}){return new Promise(res=>{mres=res;modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn ${bad?'bad':'pri'}" data-act="mok">${esc(ok)}</button></div>`)})}
 function askNum(msg,def,{unit='minutos',ok='Aceptar',sub=''}={}){return new Promise(res=>{mres=v=>res(v?+$('#mn').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(unit)}</label><input class="in" id="mn" type="number" min="1" value="${def}"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mn')?.select(),50)})}
+function askText(msg,label,def='',{ok='Aceptar',sub=''}={}){return new Promise(res=>{mres=v=>res(v?$('#mt').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(label)}</label><input class="in" id="mt" value="${esc(def)}" list="grplist" autocomplete="off"><datalist id="grplist">${S.groups.map(g=>`<option value="${esc(g.name)}">`).join('')}</datalist><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mt')?.focus(),50)})}
+function errModal(msg){modal(`<h3>No se pudo hacer</h3><div class="sub3" style="white-space:pre-wrap">${esc(msg)}</div><div class="mf"><button class="btn pri" data-act="mclose">Entendido</button></div>`)}
 async function copy(t){try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();document.execCommand('copy');a.remove()}toast('Copiado','ok')}
 
 /* ---------------- acceso ---------------- */
@@ -428,11 +435,17 @@ function rowHtml(c){
   const n=S.nn[c.id],nw=n?.now,nx=n?.next,playing=S.play?.kind==='live'&&S.play.id==c.id,t=now();
   const pct=nw?Math.max(0,Math.min(100,(t-nw.start)/Math.max(1,nw.stop-nw.start)*100)):0,v=S.live[c.id];
   return `<div class="ch${playing?' playing':''}${c.enabled?'':' dis'}">${logo(c)}
-  <div style="min-width:0"><div class="nm">${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
+  <div style="min-width:0"><div class="nm">${S.me.admin?`<input type="checkbox" class="ck" data-act="sel" data-id="${c.id}" ${S.sel.has(c.id)?'checked':''} title="Seleccionar">`:''}${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
   ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">Luego: ${esc(nx.title)} · ${fmtT(nx.start)}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):'Sin guía'}</b></div>`}</div>
   <div class="acts">${v?`<span class="eye" title="espectadores">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">EN DIRECTO</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">Parar</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">Ver</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="Más opciones">${ic('more')}</button></div></div>`;
 }
-function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?'Ningún canal coincide con la búsqueda.':(S.me.admin?'Todavía no hay canales. Añade una lista M3U en Ajustes → Listas M3U.':'Todavía no hay canales.')}</div>`}
+function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?'Ningún canal coincide con la búsqueda.':(S.me.admin?'Todavía no hay canales. Añade una lista M3U en Ajustes → Listas M3U.':'Todavía no hay canales.')}</div>`;renderBulk()}
+function renderBulk(){
+  const b=$('#bulk');if(!S.me?.admin){b.hidden=true;return}
+  for(const i of [...S.sel])if(!chById(i))S.sel.delete(i);
+  const ids=filtered().map(c=>c.id),n=S.sel.size,all=ids.length>0&&ids.every(i=>S.sel.has(i));
+  b.hidden=!ids.length;
+  b.innerHTML=`<label><input type="checkbox" class="ck" data-act="selall" ${all?'checked':''}>Seleccionar los ${ids.length} que se ven</label>`+(n?`<b>${n} seleccionado${n>1?'s':''}</b><button class="btn sm" data-act="bk" data-a="enable">Activar</button><button class="btn sm" data-act="bk" data-a="disable">Desactivar</button><button class="btn sm" data-act="bk" data-a="set_group">Cambiar grupo…</button><button class="btn sm" data-act="bk" data-a="renumber">Numerar desde…</button><button class="btn sm" data-act="selclr">Quitar selección</button>`:'')}
 function renderCanales(){$('#chips').innerHTML=chipsHtml(S.group,'grp');renderList();renderDock()}
 
 /* ---------------- reproductor ---------------- */
@@ -493,8 +506,9 @@ async function renderGuia(){
 
 /* ---------------- grabaciones ---------------- */
 const RS={scheduled:'Programada',recording:'Grabando',done:'Terminada',failed:'Fallida',missed:'Perdida',stopped:'Detenida'};
-function renderRecs(){
-  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]||r.status}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.error?' · '+esc(r.error):''}</small></div>
+function renderRecs(){renderRecList();if(S.me.admin)renderDvr()}
+function renderRecList(){
+  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]||r.status}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.rule_id?' · por regla':''}${r.error?' · '+esc(r.error):''}</small></div>
   <div class="acts">${r.file&&r.size?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">Ver</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">Descargar</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">Parar</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">Borrar</span></button>`:''}</div></div>`).join(''):`<div class="empty">Sin grabaciones todavía.</div>`;
 }
 
@@ -540,7 +554,7 @@ async listas(){
   S.accs=await jget('/api/accounts');
   return `<div class="card"><h3>${ic('list')}Listas M3U</h3><p class="d">Las listas de canales. Al refrescarlas se conservan tus ediciones (nombres, grupos, orden…).</p>
   ${S.accs.map(a=>`<div class="item"><div class="l"><b>${esc(a.name)}</b><small>${a.channels} canales · ${a.url?esc(a.url):'texto pegado'} · ${a.last_refresh?'actualizada '+fmtDT(a.last_refresh):'nunca'}${a.refresh_hours?` · cada ${a.refresh_hours} h`:''} · ${a.max_streams?`${a.in_use}/${a.max_streams} en uso`:`${a.in_use} en uso, sin límite`}${a.user_agent?' · User-Agent propio':''}</small></div>
-    <div class="acts"><button class="btn sm" data-act="accedit" data-id="${a.id}">${ic('edit')}Ajustes</button>${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}Refrescar</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}Actualizar texto</button>`}<button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay listas.</div>'}</div>
+    <div class="acts"><button class="btn sm" data-act="accedit" data-id="${a.id}">${ic('edit')}Ajustes</button>${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}Refrescar</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}Actualizar texto</button>`}<button class="btn sm" data-act="accrules" data-id="${a.id}" data-n="${esc(a.name)}">${ic('list')}Reglas</button><button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay listas.</div>'}</div>
   <div class="card"><h3>${ic('plus')}Añadir una lista</h3>
   <label class="f">Nombre</label><input class="in" id="an" placeholder="Mi lista">
   <label class="f">URL de la lista (.m3u)</label><input class="in" id="au" placeholder="http://…">
@@ -563,9 +577,12 @@ async epg(){
   <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="epgadd">${ic('plus')}Añadir</button></div></div>
   <div class="card"><h3>${ic('fork')}Enlazar canales con la guía</h3><p class="d">Busca por nombre los canales que aún no tienen guía. Respeta lo que hayas asignado a mano.</p><button class="btn" data-act="automap">Enlazar canales</button><div id="amres" class="sub3" style="margin-top:12px"></div></div>`},
 async grupos(){
-  await loadGroups();
+  await loadGroups();const rg=await jget('/api/groups/ranges'),rm=Object.fromEntries(rg.map(r=>[r.group,r.start]));
   return `<div class="card"><h3>${ic('tv')}Grupos</h3><p class="d">Activa o desactiva grupos enteros. Un grupo desactivado deja de salir en las listas y guías, y los canales nuevos que lleguen en él también nacen desactivados.</p>
-  <div class="chips" style="margin:0">${S.groups.map(g=>{const on=g.enabled==g.total,off=g.enabled==0;return `<span class="chip ${on?'on':''} ${off?'off':''}" data-act="gtoggle" data-g="${esc(g.name)}" data-on="${on?0:1}" title="${on?'Pulsa para desactivar todo el grupo':'Pulsa para activar todo el grupo'}">${on?'✓':off?'✗':'◐'} ${esc(g.name||'Sin grupo')}<small>${g.enabled}/${g.total}</small></span>`}).join('')}</div></div>`},
+  <div class="chips" style="margin:0">${S.groups.map(g=>{const on=g.enabled==g.total,off=g.enabled==0;return `<span class="chip ${on?'on':''} ${off?'off':''}" data-act="gtoggle" data-g="${esc(g.name)}" data-on="${on?0:1}" title="${on?'Pulsa para desactivar todo el grupo':'Pulsa para activar todo el grupo'}">${on?'✓':off?'✗':'◐'} ${esc(g.name||'Sin grupo')}<small>${g.enabled}/${g.total}</small></span>`}).join('')}</div></div>
+  <div class="card"><h3>${ic('list')}Numeración por grupos</h3><p class="d">Da un número inicial a cada grupo y pulsa «Renumerar»: los canales de cada grupo reciben números consecutivos desde ese inicio, en el orden actual de la lista. Si dos rangos (o un canal con número propio de otro grupo) chocaran, no se cambia nada y se te dice cuáles. Es el número que ven Plex (HDHomeRun) y las listas M3U.</p>
+  ${S.groups.map((g,i)=>row(esc(g.name||'Sin grupo'),`${g.total} canales`,`<input class="in" id="gr-${i}" type="number" min="1" max="1000000" value="${rm[g.name]??''}" placeholder="sin rango" style="width:130px"><button class="btn sm" data-act="grsave" data-g="${esc(g.name)}" data-i="${i}">Guardar</button>`)).join('')}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="grrenum">Renumerar canales</button></div></div>`},
 async plex(){
   const h=S.hd=await jget('/api/hdhr');let xml='';
   if(h.open){try{const l=await (await fetch('/lineup.json')).json();const m=(l[0]?.URL||'').match(/token=([0-9a-f]+)/);if(m)xml=`${location.origin}/xmltv.xml?token=${m[1]}`}catch{}}
@@ -630,7 +647,7 @@ function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
   const at=`data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title)}"`;
   if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?'Ver':'Ver desde el principio'}</button>`);
   if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?'Directo':'Ver en directo'}</button>`);
-  if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':'Grabar'}</button>`);
+  if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':'Grabar'}</button><button class="${k}" data-act="pser" ${at} title="Crear una regla que grabe este programa cada vez que se emita">${ic('rec')}${small?'Serie':'Grabar serie'}</button>`);
   return b.join('')}
 function progModal(id,start,stop){
   const c=chById(id),p=(S.gData[id]||[]).find(x=>x.start==start&&x.stop==stop);if(!c||!p)return;
@@ -641,6 +658,7 @@ function editModal(id){
   modal(`<h3>Editar canal</h3><div class="sub3">Los cambios se conservan al refrescar la lista.</div>
   <label class="f">Nombre</label><input class="in" id="e-n" value="${esc(c.name)}">
   <div class="two"><div><label class="f">Grupo</label><input class="in" id="e-g" value="${esc(c.group)}"></div><div><label class="f">Número</label><input class="in" id="e-u" type="number" min="0" value="${c.number??''}"></div></div>
+  <label class="f">Logo (URL http/https; vacío = el de la lista)</label><div style="display:flex;gap:10px;align-items:center">${logo(c)}<input class="in" id="e-l" value="${esc(c.logo)}" placeholder="https://…"></div>
   <label class="f">ID de guía (vacío = automático${c.tvg_id?`: ${esc(c.tvg_id)}`:''})</label><input class="in" id="e-e" value="${esc(c.epg_id||'')}" placeholder="${esc(c.tvg_id||'')}">
   <label class="f">Perfil de stream (se aplica al abrir el canal; los espectadores ya conectados siguen con el anterior)</label>
   <select class="in" id="e-pf">${[['copy','Copia directa (sin recodificar)'],['audio','Audio a AAC (arregla AC3/EAC3)'],['transcode','Transcodificar vídeo y audio (H.264 + AAC, usa CPU)']].map(([v,t])=>`<option value="${v}"${(c.profile||'copy')===v?' selected':''}>${esc(t)}</option>`).join('')}</select>
@@ -657,6 +675,48 @@ async function srcModal(id){
 }
 </script>
 <script>
+/* ---------------- H7: reglas al importar ---------------- */
+const RF={group:'el grupo',name:'el nombre'},RM={contains:'contiene',equals:'es igual a',prefix:'empieza por'},RA={disable:'desactivar',set_group:'poner en el grupo',skip:'no importar'};
+async function rulesModal(id,name){
+  const [rs,pv]=await Promise.all([jget(`/api/accounts/${id}/rules`),S.rprev?jget(`/api/accounts/${id}/rules/preview`):null]);
+  S.rr=rs;const cnt=pv?Object.fromEntries(pv.rules.map(r=>[r.id,r.matches])):{};
+  const at=(r,d)=>`data-a="${id}" data-n="${esc(name)}" data-id="${r.id}"${d?` data-d="${d}"`:''}`;
+  modal(`<h3>Reglas de importación · ${esc(name)}</h3><div class="sub3">Se aplican por orden a los canales NUEVOS de esta lista; nunca a los que ya existen ni a lo que edites después. No distinguen mayúsculas ni usan expresiones regulares. «No importar» corta las demás reglas; si varias dicen «poner en el grupo», vale la primera.${pv?` Vista previa sobre los ${pv.total} canales actuales de la lista.`:''}</div>
+  ${rs.map((r,i)=>`<div class="item"><div class="l"><b>${i+1}. Si ${RF[r.field]} ${RM[r.mode]} «${esc(r.value)}» → ${RA[r.action]}${r.action==='set_group'?` «${esc(r.arg)}»`:''}</b>${pv?`<small>${cnt[r.id]??0} canales actuales coinciden</small>`:''}</div><div class="acts"><button class="btn sm ic" data-act="rmove" ${at(r,-1)} title="Subir">${ic('up')}</button><button class="btn sm ic" data-act="rmove" ${at(r,1)} title="Bajar">${ic('down')}</button><button class="btn sm bad ic" data-act="rdelrule" ${at(r)} title="Borrar">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Esta lista no tiene reglas.</div>'}
+  <h3 style="margin-top:16px;font-size:15px">Nueva regla</h3>
+  <div class="two"><div><label class="f">Si…</label><select class="in" id="r-f"><option value="group">el grupo</option><option value="name">el nombre</option></select></div><div><label class="f">…</label><select class="in" id="r-m"><option value="contains">contiene</option><option value="equals">es igual a</option><option value="prefix">empieza por</option></select></div></div>
+  <label class="f">Texto</label><input class="in" id="r-v" maxlength="200">
+  <div class="two"><div><label class="f">Entonces…</label><select class="in" id="r-a"><option value="disable">desactivar el canal</option><option value="set_group">ponerlo en el grupo…</option><option value="skip">no importarlo</option></select></div><div><label class="f">Grupo destino (solo con «ponerlo en el grupo»)</label><input class="in" id="r-g" maxlength="200"></div></div>
+  <div class="mf"><button class="btn" data-act="rprev" data-a="${id}" data-n="${esc(name)}">${ic('search')}Ver cuántos canales alcanza cada regla</button><button class="btn pri" data-act="radd" data-a="${id}" data-n="${esc(name)}">${ic('plus')}Añadir</button></div>`,true);
+}
+
+/* ---------------- H8: reglas de grabación y márgenes ---------------- */
+const ruleBody=r=>({name:r.name,channel_id:r.channel_id,mode:r.mode,title:r.title,only_new:r.only_new,enabled:r.enabled,keep_last:r.keep_last,pad_before:r.pad_before,pad_after:r.pad_after});
+async function renderDvr(){
+  const rt=++S.rt;let st,rules;
+  try{[st,rules]=await Promise.all([jget('/api/dvr/settings'),jget('/api/rec-rules')])}catch(e){if(rt===S.rt&&S.view==='grab')$('#dvr').innerHTML=`<div class="empty">No se pudo cargar: ${esc(e.message)}</div>`;return}
+  if(rt!==S.rt||S.view!=='grab')return;S.rules=rules;
+  $('#dvr').innerHTML=`<div class="card"><h3>${ic('rec')}Reglas de grabación</h3><p class="d">Cada ~10 minutos y tras cada refresco de la guía se buscan, en las próximas 48 h, los programas cuyo título coincida y se programan solos. «Solo nuevos» evita programar dos veces el mismo programa (canal + título + hora), aunque hayas borrado la grabación. También puedes crear una desde la guía con «Grabar serie».</p>
+  ${rules.map(r=>{const c=r.channel_id?chById(r.channel_id):null;return `<div class="item"><div class="l"><b>${esc(r.name||r.title)}${r.enabled?'':' <span class="tg g">pausada</span>'}</b><small>${r.mode==='equals'?'Título igual a':'Título contiene'} «${esc(r.title)}» · ${r.channel_id?(c?esc(c.name):'canal borrado'):'cualquier canal'} · ${r.only_new?'solo nuevos':'sin memoria de repetidos'} · ${r.keep_last?`conserva las ${r.keep_last} últimas`:'conserva todas'}${r.pad_before!=null||r.pad_after!=null?` · márgenes ${r.pad_before??'global'}/${r.pad_after??'global'} min`:''}</small></div><div class="acts"><div class="sw ${r.enabled?'on':''}" data-act="ruletog" data-id="${r.id}" title="Activar o pausar"></div><button class="btn sm" data-act="ruleedit" data-id="${r.id}">${ic('edit')}</button><button class="btn sm bad" data-act="ruledel" data-id="${r.id}">${ic('trash')}</button></div></div>`}).join('')||'<div class="empty">Aún no hay reglas.</div>'}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="rulenew">${ic('plus')}Nueva regla</button></div></div>
+  <div class="card"><h3>${ic('clock')}Márgenes y retención</h3><p class="d">Los márgenes se aplican a lo que programas desde la guía y a las reglas (una regla puede llevar los suyos). La retención borra solo grabaciones terminadas, nunca las que están grabando.</p>
+  ${row('Empezar antes','Minutos (0–60) que se graba antes de la hora de la guía.',`<input class="in" id="d-b" type="number" min="0" max="60" value="${st.pad_before}" style="width:100px">`)}
+  ${row('Acabar después','Minutos (0–60) que se sigue grabando tras la hora de la guía.',`<input class="in" id="d-a" type="number" min="0" max="60" value="${st.pad_after}" style="width:100px">`)}
+  ${row('Borrar las terminadas tras','Días desde que acabaron (0 = nunca). Se borran el archivo y la fila.',`<input class="in" id="d-r" type="number" min="0" max="3650" value="${st.retention_days}" style="width:100px">`)}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="dvrsave">Guardar</button></div></div>`;
+}
+function ruleModal(r){
+  modal(`<h3>${r.id?'Editar regla':'Nueva regla de grabación'}</h3><div class="sub3">Se busca en la guía de las próximas 48 h.</div>
+  <label class="f">Nombre (opcional)</label><input class="in" id="q-n" value="${esc(r.name||'')}" maxlength="100">
+  <div class="two"><div><label class="f">El título del programa…</label><select class="in" id="q-m"><option value="contains" ${r.mode!=='equals'?'selected':''}>contiene</option><option value="equals" ${r.mode==='equals'?'selected':''}>es igual a</option></select></div><div><label class="f">Texto</label><input class="in" id="q-t" value="${esc(r.title||'')}" maxlength="200"></div></div>
+  <label class="f">Canal</label><select class="in" id="q-c"><option value="">Cualquier canal</option>${S.chs.map(c=>`<option value="${c.id}" ${c.id==r.channel_id?'selected':''}>${esc(c.name)}${c.group?' · '+esc(c.group):''}</option>`).join('')}</select>
+  <div class="two"><div><label class="f">Margen antes (min; vacío = global)</label><input class="in" id="q-pb" type="number" min="0" max="60" value="${r.pad_before??''}"></div><div><label class="f">Margen después (min; vacío = global)</label><input class="in" id="q-pa" type="number" min="0" max="60" value="${r.pad_after??''}"></div></div>
+  <label class="f">Conservar las últimas N grabaciones de esta regla (0 = todas)</label><input class="in" id="q-k" type="number" min="0" max="1000" value="${r.keep_last||0}" style="max-width:140px">
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-o" ${r.only_new===false?'':'checked'}>Solo nuevos: no volver a programar el mismo programa aunque borres la grabación</label>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-e" ${r.enabled===false?'':'checked'}>Regla activa</label>
+  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="rulesave" data-id="${r.id||''}">Guardar</button></div>`,true);
+}
+
 /* ---------------- acciones ---------------- */
 const A={
 nav:(d)=>go(d.v,d.sub),
@@ -680,12 +740,43 @@ gnow:()=>{S.gFrom=gAlign();renderGuia()},
 tsh:safe(async(d)=>{const max=S.me.timeshift_minutes;const m=await askNum('¿Cuántos minutos atrás?',Math.min(5,max),{sub:`Máximo ${max}. Solo hay lo emitido desde que alguien abrió el canal.`});if(m>0)startPlay({kind:'back',id:+d.id,min:m,src:`/timeshift/${d.id}/play?back=${Math.round(Math.min(m,max)*60)}`})}),
 rec:safe(async(d)=>{const m=await askNum('¿Cuántos minutos grabar desde ahora?',30);if(m>0){const t=now();await jpost('/api/recordings',{channel_id:+d.id,start:t,stop:t+m*60,title:''});toast('Grabación programada','ok');await loadRecs();render()}}),
 mrec:(d)=>A.rec(d),
-prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t});toast('Grabación programada','ok');await loadRecs();render()}),
+prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t,guide:true});toast('Grabación programada (con los márgenes de Grabaciones)','ok');await loadRecs();render()}),
 rplay:(d)=>{const r=S.recs.find(x=>x.id==d.id);if(r)startPlay({kind:'rec',id:0,title:r.title,src:`/recordings/${r.id}/play`})},
 rstop:safe(async(d)=>{await jpost(`/api/recordings/${d.id}/stop`);await loadRecs();render()}),
 rdel:safe(async(d)=>{if(await ask('¿Borrar la grabación y su archivo?',{ok:'Borrar',bad:true})){await jpost(`/api/recordings/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
+/* H7: selección y edición en bloque */
+sel:(d,t)=>{t.checked?S.sel.add(+d.id):S.sel.delete(+d.id);renderBulk()},
+selall:(d,t)=>{filtered().forEach(c=>t.checked?S.sel.add(c.id):S.sel.delete(c.id));renderList()},
+selclr:()=>{S.sel.clear();renderList()},
+bk:safe(async(d)=>{
+  const ids=[...S.sel];if(!ids.length)return;
+  if(ids.length>5000)throw new Error('Máximo 5000 canales por operación: quita algunos de la selección.');
+  const b={ids,action:d.a};
+  if(d.a==='set_group'){const g=await askText(`Cambiar el grupo de ${ids.length} canales`,'Nombre del grupo (vacío = sin grupo)','',{sub:'Se conserva al refrescar las listas.'});if(g===null)return;b.group=g}
+  if(d.a==='renumber'){const n=await askNum(`Numerar ${ids.length} canales desde…`,1,{unit:'Número inicial',sub:'Reciben números consecutivos en el orden actual de la lista. Si pisaran el número de otros canales, no se cambia nada.'});if(!n)return;b.start=n}
+  try{const r=await jpost('/api/channels/bulk',b);toast(`${r.changed} canales actualizados`,'ok')}catch(e){errModal(e.message);return}
+  await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
+/* H7: reglas al importar y numeración por grupos */
+accrules:safe(async(d)=>{S.rprev=false;await rulesModal(+d.id,d.n)}),
+radd:safe(async(d)=>{await jpost(`/api/accounts/${d.a}/rules`,{field:$('#r-f').value,mode:$('#r-m').value,value:$('#r-v').value,action:$('#r-a').value,arg:$('#r-g').value});await rulesModal(+d.a,d.n)}),
+rdelrule:safe(async(d)=>{await jpost(`/api/import-rules/${d.id}`,undefined,'DELETE');await rulesModal(+d.a,d.n)}),
+rmove:safe(async(d)=>{const ids=S.rr.map(r=>r.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost(`/api/accounts/${d.a}/rules/reorder`,ids);await rulesModal(+d.a,d.n)}),
+rprev:safe(async(d)=>{S.rprev=true;await rulesModal(+d.a,d.n)}),
+grsave:safe(async(d)=>{const v=parseInt($('#gr-'+d.i).value);await jpost('/api/groups/ranges',{group:d.g,start:Number.isFinite(v)?v:null});toast('Guardado','ok')}),
+grrenum:safe(async()=>{if(!await ask('¿Renumerar los canales de los grupos con número inicial?',{sub:'Cada grupo recibe números consecutivos desde su inicio, en el orden actual de la lista. Si algún rango choca con otro, no se cambia nada.',ok:'Renumerar'}))return;try{const r=await jpost('/api/groups/renumber',{});toast(`${r.channels} canales renumerados en ${r.groups} grupos`,'ok');await loadChannels();render()}catch(e){errModal(e.message)}}),
+/* H8: reglas de grabación */
+pser:(d)=>{mclose();ruleModal({title:d.t,mode:'equals',channel_id:+d.id,only_new:true,enabled:true})},
+rulenew:()=>ruleModal({mode:'contains',only_new:true,enabled:true}),
+ruleedit:(d)=>{const r=S.rules.find(x=>x.id==d.id);if(r)ruleModal(r)},
+ruletog:safe(async(d)=>{const r=S.rules.find(x=>x.id==d.id);if(!r)return;await jpost(`/api/rec-rules/${r.id}`,{...ruleBody(r),enabled:!r.enabled},'PUT');await loadRecs();render()}),
+ruledel:safe(async(d)=>{if(await ask('¿Borrar la regla?',{sub:'Las grabaciones que ya creó se quedan.',ok:'Borrar',bad:true})){await jpost(`/api/rec-rules/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
+rulesave:safe(async(d)=>{const v=id=>$(id).value.trim(),num=id=>v(id)===''?null:+v(id);
+  const b={name:v('#q-n'),channel_id:v('#q-c')?+v('#q-c'):null,mode:$('#q-m').value,title:v('#q-t'),only_new:$('#q-o').checked,enabled:$('#q-e').checked,keep_last:parseInt($('#q-k').value)||0,pad_before:num('#q-pb'),pad_after:num('#q-pa')};
+  const r=d.id?await jpost(`/api/rec-rules/${d.id}`,b,'PUT'):await jpost('/api/rec-rules',b);
+  mclose();toast(`Regla guardada${r?.created?` · ${r.created} grabaciones programadas`:''}`,'ok');await loadRecs();render()}),
+dvrsave:safe(async()=>{await jpost('/api/dvr/settings',{pad_before:parseInt($('#d-b').value)||0,pad_after:parseInt($('#d-a').value)||0,retention_days:parseInt($('#d-r').value)||0});toast('Guardado','ok')}),
 edit:(d)=>editModal(+d.id),
-esave:safe(async(d)=>{const n=parseInt($('#e-u').value);await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,profile:$('#e-pf').value,enabled:$('#e-on').classList.contains('on')},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast('Guardado','ok');render()}),
+esave:safe(async(d)=>{const n=parseInt($('#e-u').value),c=chById(+d.id),lg=$('#e-l').value.trim();await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,profile:$('#e-pf').value,enabled:$('#e-on').classList.contains('on'),...(lg!==(c?.logo||'')?{logo:lg}:{})},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast('Guardado','ok');render()}),
 move:safe(async(d)=>{const ids=S.chs.map(c=>c.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost('/api/channels/reorder',ids);await loadChannels();render();toast('Orden cambiado','ok')}),
 srcs:safe(async(d)=>srcModal(+d.id)),
 sadd:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/sources`,{url:$('#s-u').value,key:$('#s-k').value,label:$('#s-l').value});await loadChannels();render();await srcModal(+d.ch);toast('Fuente añadida','ok')}),
@@ -754,13 +845,13 @@ $('#q').addEventListener('input',e=>{S.q=e.target.value;if(S.view==='canales')re
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&$('#modal').classList.contains('on'))mclose(false);
   if(e.key==='/'&&!/input|textarea|select/i.test(document.activeElement?.tagName||'')&&!$('#modal').classList.contains('on')){e.preventDefault();$('#q').focus()}
-  if(e.key==='Enter'&&$('#modal').classList.contains('on')&&document.activeElement?.id==='mn'){A.mok()}
+  if(e.key==='Enter'&&$('#modal').classList.contains('on')&&['mn','mt'].includes(document.activeElement?.id)){A.mok()}
 });
 
 /* ---------------- refrescos periódicos ---------------- */
 function startTimers(){
   setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();if(S.view==='ajustes'&&S.sub==='estadisticas'){const e=$('#st-live');if(e)e.innerHTML=liveHtml()}if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
-  setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecs();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecList();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{await loadNow();if(S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||''))renderList();if(S.view==='guia')renderGuia()}catch{}},60000);
 }
 init();

@@ -10,6 +10,12 @@ pub struct Recorder {
     active: Mutex<HashMap<i64, CancellationToken>>,
 }
 
+/// Borra un archivo solo si, ya resueltos los enlaces y los `..`, queda dentro de `dir`. `true` si lo borró.
+pub fn remove_in(dir: &std::path::Path, file: &str) -> bool {
+    let (Ok(base), Ok(p)) = (dir.canonicalize(), dir.join(file).canonicalize()) else { return false };
+    p.starts_with(&base) && p != base && p.is_file() && std::fs::remove_file(&p).is_ok()
+}
+
 fn slug(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     t.chars().take(40).collect()

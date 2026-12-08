@@ -21,6 +21,8 @@ use jineterr::{
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::{Arc, Mutex}};
 
+mod h78;
+
 #[derive(Clone)]
 struct App {
     db: Arc<Db>,
@@ -386,6 +388,7 @@ async fn import_epg(a: &App, id: i64, raw: Vec<u8>) -> Result<usize, ApiErr> {
     tokio::task::spawn_blocking(move || {
         let n = db.replace_epg(id, &progs.progs, &progs.channels);
         db.automap(); // solo rellena canales sin enlazar
+        db.scan_rec_rules(now()); // guía nueva: las reglas de grabación buscan coincidencias
         n
     })
     .await
@@ -616,11 +619,13 @@ async fn delete_account(State(a): State<App>, Extension(u): Extension<User>, Pat
     if a.db.delete_account(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
 }
 
-async fn patch_channel(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(p): Json<Patch>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
+async fn patch_channel(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(p): Json<Patch>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    // Logo manual: solo http/https (vacío = quitarlo y volver al de la lista).
+    if p.logo.as_deref().map(str::trim).is_some_and(|l| !l.is_empty() && !jineterr::chanmgmt::valid_logo(l)) {
+        return Err((StatusCode::BAD_REQUEST, "el logo debe ser una URL http:// o https:// de hasta 2048 caracteres, sin espacios".into()));
     }
-    if a.db.update_channel(id, &p) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+    Ok(if a.db.update_channel(id, &p) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
 async fn reorder(State(a): State<App>, Extension(u): Extension<User>, Json(ids): Json<Vec<i64>>) -> StatusCode {
@@ -986,20 +991,35 @@ struct NewRec {
     start: i64,
     stop: i64,
     title: Option<String>,
+    /// Programa de la guía: se le aplican los márgenes (los globales, o los indicados aquí).
+    #[serde(default)]
+    guide: bool,
+    pad_before: Option<i64>,
+    pad_after: Option<i64>,
 }
 
 async fn add_recording(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewRec>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
     let ch = a.db.channel(b.channel_id).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
-    let (start, stop) = (b.start.max(0), b.stop);
-    if stop <= start || stop <= now() {
+    let (prog_start, prog_stop) = (b.start.max(0), b.stop);
+    if prog_stop <= prog_start || prog_stop <= now() {
         return Err((StatusCode::BAD_REQUEST, "el intervalo no es válido o ya terminó".into()));
     }
+    if [b.pad_before, b.pad_after].iter().flatten().any(|p| !(0..=60).contains(p)) {
+        return Err((StatusCode::BAD_REQUEST, "los márgenes van de 0 a 60 minutos".into()));
+    }
+    let (start, stop) = if b.guide || b.pad_before.is_some() || b.pad_after.is_some() {
+        let d = a.db.dvr_settings();
+        jineterr::dvr::padded(prog_start, prog_stop, b.pad_before.unwrap_or(d.pad_before), b.pad_after.unwrap_or(d.pad_after))
+    } else {
+        (prog_start, prog_stop)
+    };
     if stop - start > 12 * 3600 {
         return Err((StatusCode::BAD_REQUEST, "máximo 12 horas por grabación".into()));
     }
     let title = b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| ch.name.clone());
-    Ok(Json(serde_json::json!({ "id": a.db.add_recording(&ch, &title, start, stop) })))
+    let meta = jineterr::dvr::RecMeta { prog_start, rule_id: None, pad_before: b.pad_before, pad_after: b.pad_after };
+    Ok(Json(serde_json::json!({ "id": a.db.add_recording_meta(&ch, &title, start, stop, &meta) })))
 }
 
 async fn stop_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
@@ -1014,10 +1034,11 @@ async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, P
     a.rec.stop(id);
     let Some(r) = a.db.delete_recording(id) else { return StatusCode::NOT_FOUND };
     if let Some(f) = r.file {
-        let path = a.rec.dir.join(f);
+        let dir = a.rec.dir.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let _ = std::fs::remove_file(path);
+            // Solo se borra dentro de la carpeta de grabaciones.
+            let _ = jineterr::recorder::remove_in(&dir, &f);
         });
     }
     StatusCode::NO_CONTENT
@@ -1616,6 +1637,7 @@ async fn main() {
     }
     tokio::spawn(app.rec.clone().scheduler(app.db.clone(), app.hub.clone()));
     tokio::spawn(auto_refresh(app.clone()));
+    tokio::spawn(h78::dvr_loop(app.clone()));
     let protected = Router::new()
         .route("/api/me", get(me))
         .route("/api/me/token", post(regen_token))
@@ -1669,6 +1691,7 @@ async fn main() {
         .route("/xmltv.xml", get(xmltv))
         .route("/stream/{id}", get(play_ts))
         .route("/play/{id}", get(play_mp4))
+        .merge(h78::routes())
         .layer(middleware::from_fn_with_state(app.clone(), require_auth));
     let router = Router::new()
         .route("/", get(ui))

@@ -40,8 +40,8 @@ Cada fase va en su rama, con tests, y solo se fusiona con la CI en verde.
 | H4 | **Perfiles de stream**: copia directa, transcodificación o comando propio por canal; User-Agent por cuenta (perfiles fijos: copia, audio a AAC, transcodificación; sin comando propio por seguridad) | H1 | 2 | hecho |
 | H5 | **Más DASH**: `$Number$` y plantillas sin `SegmentTimeline` (tanda 1); esquema `cbcs` y varias claves (tanda 3) | — | 1 y 3 | `$Number$` hecho (v1.2.0); `cbcs` pendiente |
 | H6 | **Usuarios**: límite de streams por usuario, grupos visibles por usuario, caducidad de cuentas | H1 | 2 | hecho |
-| H7 | **Gestión de canales a escala**: reglas al importar (por grupo o nombre), edición en bloque, rangos de numeración, logos | — | 2 | pendiente |
-| H8 | **DVR**: reglas por título o serie, márgenes antes y después, retención automática | H1 | 2 | pendiente |
+| H7 | **Gestión de canales a escala**: reglas al importar (por grupo o nombre), edición en bloque, rangos de numeración, logos | — | 2 | hecho |
+| H8 | **DVR**: reglas por título o serie, márgenes antes y después, retención automática | H1 | 2 | hecho |
 | H9 | **Estadísticas**: quién ve qué (usuario, IP, cliente), bitrate, historial de sesiones | H1 | 2 | hecho |
 | H10 | **API documentada** (tanda 1) y **webhooks** de eventos en lugar de plugins (tanda 3) | — | 1 y 3 | API hecha (v1.2.0); webhooks pendiente |
 | H11 | **Imagen en GHCR para amd64 y arm64**, binario arm64 para el actualizador, actualización por `docker compose pull` | — | 1 | hecho (v1.2.0) |

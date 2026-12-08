@@ -170,7 +170,20 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
                channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'live',
                ip TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '',
                started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0);
-             CREATE INDEX IF NOT EXISTS wh_end ON watch_history(ended_at);",
+             CREATE INDEX IF NOT EXISTS wh_end ON watch_history(ended_at);
+             CREATE TABLE IF NOT EXISTS import_rules(
+               id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+               position INTEGER NOT NULL DEFAULT 0, field TEXT NOT NULL, mode TEXT NOT NULL,
+               value TEXT NOT NULL, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '');
+             CREATE TABLE IF NOT EXISTS group_ranges(grp TEXT PRIMARY KEY, start INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS rec_rules(
+               id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', channel_id INTEGER,
+               mode TEXT NOT NULL DEFAULT 'contains', title TEXT NOT NULL,
+               only_new INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
+               keep_last INTEGER NOT NULL DEFAULT 0, pad_before INTEGER, pad_after INTEGER);
+             CREATE TABLE IF NOT EXISTS rec_seen(
+               channel_id INTEGER NOT NULL, title TEXT NOT NULL, prog_start INTEGER NOT NULL,
+               PRIMARY KEY(channel_id, title, prog_start));",
     )?;
     for (col, ty) in [("max_streams", "INTEGER NOT NULL DEFAULT 0"), ("user_agent", "TEXT")] {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
@@ -191,13 +204,23 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
             c.execute(&format!("ALTER TABLE users ADD COLUMN {col} {ty}"), [])?;
         }
     }
+    // H7/H8: logo de la lista (para poder quitar el logo manual) y datos de las grabaciones automáticas.
+    for (tbl, col, ty) in [("channels", "src_logo", "TEXT"), ("recordings", "rule_id", "INTEGER"), ("recordings", "prog_start", "INTEGER"), ("recordings", "pad_before", "INTEGER"), ("recordings", "pad_after", "INTEGER")] {
+        let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", [tbl, col], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            c.execute(&format!("ALTER TABLE {tbl} ADD COLUMN {col} {ty}"), [])?;
+            if col == "src_logo" {
+                c.execute("UPDATE channels SET src_logo=logo WHERE edited_logo=0", [])?;
+            }
+        }
+    }
     Ok(())
 }
 
 impl Db {
     /// Conexión bajo cerrojo. Si una operación anterior entró en pánico con el cerrojo tomado, se sigue
     /// usando la conexión (su transacción ya se deshizo al desenrollar) en vez de dejar el servidor inservible.
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -267,6 +290,7 @@ impl Db {
         let tx = c.transaction().unwrap();
         let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels", [], |r| r.get(0)).unwrap();
         let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        let rules = crate::chanmgmt::load_rules(&tx, account);
         let (mut added, mut updated) = (0, 0);
         for p in parsed {
             let found: Option<i64> = tx
@@ -275,22 +299,41 @@ impl Db {
                 .unwrap();
             if let Some(id) = found {
                 tx.execute(
-                    "UPDATE channels SET key=?, tvg_id=?, tvg_name=?, catchup_source=?, catchup_days=?,
+                    "UPDATE channels SET key=?, tvg_id=?, tvg_name=?, catchup_source=?, catchup_days=?, src_logo=?,
                        name=CASE WHEN edited_name=1 THEN name ELSE ? END,
                        grp=CASE WHEN edited_grp=1 THEN grp ELSE ? END,
                        logo=CASE WHEN edited_logo=1 THEN logo ELSE ? END WHERE id=?",
-                    params![p.key, p.tvg_id, p.tvg_name, p.catchup, p.catchup_days, p.name, p.group, p.logo, id],
+                    params![p.key, p.tvg_id, p.tvg_name, p.catchup, p.catchup_days, p.logo, p.name, p.group, p.logo, id],
                 )
                 .unwrap();
                 seen.insert(id);
                 updated += 1;
             } else {
+                // Las reglas de importación solo se aplican a canales nuevos: lo que el administrador edite después manda.
+                let out = crate::chanmgmt::apply_rules(&rules, &p.name, &p.group);
+                if out.skip {
+                    continue;
+                }
                 tx.execute(
                     "INSERT INTO channels(account_id,src_name,name,grp,logo,tvg_id,tvg_name,url,key,position,number,catchup_source,catchup_days,enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1))",
                     params![account, p.name, p.name, p.group, p.logo, p.tvg_id, p.tvg_name, p.url, p.key, next, p.number, p.catchup, p.catchup_days, p.group],
                 )
                 .unwrap();
-                seen.insert(tx.last_insert_rowid());
+                let nid = tx.last_insert_rowid();
+                let grp = out.group.as_deref().unwrap_or(&p.group);
+                let enabled: i64 = if out.disable {
+                    0
+                } else if out.group.is_some() {
+                    tx.query_row("SELECT COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1)", [grp], |r| r.get(0)).unwrap()
+                } else {
+                    -1
+                };
+                tx.execute(
+                    "UPDATE channels SET src_logo=?, grp=?, edited_grp=?, enabled=CASE WHEN ?<0 THEN enabled ELSE ? END WHERE id=?",
+                    params![p.logo, grp, out.group.is_some() as i64, enabled, enabled, nid],
+                )
+                .unwrap();
+                seen.insert(nid);
                 next += 1;
                 added += 1;
             }
@@ -332,7 +375,13 @@ impl Db {
             n += c.execute("UPDATE channels SET grp=?,edited_grp=1 WHERE id=?", params![v, id]).unwrap();
         }
         if let Some(v) = &p.logo {
-            n += c.execute("UPDATE channels SET logo=?,edited_logo=1 WHERE id=?", params![v, id]).unwrap();
+            let v = v.trim();
+            // Vacío = quitar el logo manual y volver al de la lista.
+            n += if v.is_empty() {
+                c.execute("UPDATE channels SET logo=COALESCE(src_logo,''),edited_logo=0 WHERE id=?", [id]).unwrap()
+            } else {
+                c.execute("UPDATE channels SET logo=?,edited_logo=1 WHERE id=?", params![v, id]).unwrap()
+            };
         }
         if let Some(v) = p.number {
             n += c.execute("UPDATE channels SET number=? WHERE id=?", params![if v <= 0 { None } else { Some(v) }, id]).unwrap();
@@ -628,17 +677,22 @@ pub struct Recording {
     pub file: Option<String>,
     pub size: i64,
     pub error: Option<String>,
+    /// Regla de grabación que la creó, inicio del programa (sin márgenes) y márgenes propios en minutos.
+    pub rule_id: Option<i64>,
+    pub prog_start: Option<i64>,
+    pub pad_before: Option<i64>,
+    pub pad_after: Option<i64>,
 }
 
 fn rrow(r: &rusqlite::Row) -> rusqlite::Result<Recording> {
-    Ok(Recording { id: r.get(0)?, channel_id: r.get(1)?, channel_name: r.get(2)?, title: r.get(3)?, start: r.get(4)?, stop: r.get(5)?, status: r.get(6)?, file: r.get(7)?, size: r.get(8)?, error: r.get(9)? })
+    Ok(Recording { id: r.get(0)?, channel_id: r.get(1)?, channel_name: r.get(2)?, title: r.get(3)?, start: r.get(4)?, stop: r.get(5)?, status: r.get(6)?, file: r.get(7)?, size: r.get(8)?, error: r.get(9)?, rule_id: r.get(10)?, prog_start: r.get(11)?, pad_before: r.get(12)?, pad_after: r.get(13)? })
 }
-const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,size,error";
+const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,size,error,rule_id,prog_start,pad_before,pad_after";
 
 impl Db {
     pub fn add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> i64 {
         let c = self.conn();
-        c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop) VALUES(?,?,?,?,?)", params![ch.id, ch.name, title, start, stop]).unwrap();
+        c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop,prog_start) VALUES(?,?,?,?,?,?)", params![ch.id, ch.name, title, start, stop, start]).unwrap();
         c.last_insert_rowid()
     }
     pub fn recordings(&self) -> Vec<Recording> {
