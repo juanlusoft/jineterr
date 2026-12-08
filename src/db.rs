@@ -667,6 +667,9 @@ pub struct SourceInfo {
     pub url: String,
     #[serde(skip)]
     pub key: Option<String>,
+    /// Cuenta M3U de la que viene (`None` en las manuales).
+    #[serde(skip)]
+    pub account: Option<i64>,
 }
 
 fn host_of(url: &str) -> String {
@@ -684,22 +687,22 @@ impl Db {
     pub fn sources(&self, channel: i64) -> Vec<SourceInfo> {
         let Some(ch) = self.channel(channel) else { return Vec::new() };
         let c = self.conn();
-        let mk = |id, kind, label: String, url: String, key: Option<String>| SourceInfo { id, kind, label, host: host_of(&url), has_key: key.is_some(), url, key };
-        let mut out = vec![mk(None, "primary", "Principal".into(), ch.url.clone(), ch.key.clone())];
-        let mut st = c.prepare("SELECT name,url,key FROM channels WHERE merged_into=? ORDER BY position,id").unwrap();
-        for (n, u, k) in st.query_map([channel], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).unwrap().flatten() {
-            out.push(mk(None, "merged", format!("Fusionado: {n}"), u, k));
+        let mk = |id, kind, label: String, url: String, key: Option<String>, account: Option<i64>| SourceInfo { id, kind, label, host: host_of(&url), has_key: key.is_some(), url, key, account };
+        let mut out = vec![mk(None, "primary", "Principal".into(), ch.url.clone(), ch.key.clone(), Some(ch.account_id))];
+        let mut st = c.prepare("SELECT name,url,key,account_id FROM channels WHERE merged_into=? ORDER BY position,id").unwrap();
+        for (n, u, k, a) in st.query_map([channel], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?))).unwrap().flatten() {
+            out.push(mk(None, "merged", format!("Fusionado: {n}"), u, k, Some(a)));
         }
         let mut st = c.prepare("SELECT id,label,url,key FROM channel_sources WHERE channel_id=? ORDER BY id").unwrap();
         for (i, l, u, k) in st.query_map([channel], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))).unwrap().flatten() {
-            out.push(mk(Some(i), "manual", if l.is_empty() { "Alternativa".into() } else { l }, u, k));
+            out.push(mk(Some(i), "manual", if l.is_empty() { "Alternativa".into() } else { l }, u, k, None));
         }
         out
     }
 
-    /// Fuentes que se pueden servir por el proxy (las que llevan clave ClearKey).
+    /// Todas las fuentes del canal para el proxy, por prioridad: con clave van por DASH+ClearKey y sin ella, directas.
     pub fn proxy_sources(&self, channel: i64) -> Vec<crate::hub::Src> {
-        self.sources(channel).into_iter().filter_map(|s| Some(crate::hub::Src { url: s.url, key: s.key? })).collect()
+        self.sources(channel).into_iter().map(|s| crate::hub::Src { url: s.url, key: s.key, account: s.account }).collect()
     }
 
     pub fn add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> Option<i64> {
@@ -766,6 +769,13 @@ impl Db {
     }
     pub fn set_setting(&self, key: &str, value: &str) {
         self.conn().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).unwrap();
+    }
+    /// Redirigir al origen los canales sin ClearKey en vez de pasarlos por el proxy (desactivado por defecto).
+    pub fn direct_play(&self) -> bool {
+        self.get_setting("direct_play").is_some_and(|v| v == "1")
+    }
+    pub fn set_direct_play(&self, on: bool) {
+        self.set_setting("direct_play", if on { "1" } else { "0" });
     }
 }
 
@@ -878,11 +888,34 @@ mod tests {
         let s = db.sources(main.id);
         assert_eq!((s[0].url.as_str(), s[2].url.as_str()), ("http://c/1", "http://a/1"));
         assert!(db.delete_source(m) && db.sources(main.id).len() == 2);
+        // el proxy recibe todas las fuentes, con o sin clave, y sabe de qué cuenta viene cada una
+        let m2 = db.add_source(main.id, "http://c/2", None, "").unwrap();
+        let p = db.proxy_sources(main.id);
+        assert_eq!(
+            p,
+            vec![
+                crate::hub::Src { url: "http://c/1".into(), key: Some("kk".into()), account: Some(a) },
+                crate::hub::Src { url: "http://b/1".into(), key: None, account: Some(b) },
+                crate::hub::Src { url: "http://c/2".into(), key: None, account: None },
+            ]
+        );
+        let otro = vis.iter().find(|c| c.name == "Otro").unwrap();
+        assert_eq!(db.proxy_sources(otro.id), vec![crate::hub::Src { url: "http://a/2".into(), key: None, account: Some(a) }]);
+        assert!(db.delete_source(m2));
         // un refresco de la cuenta B mantiene el duplicado oculto
         db.sync_account(b, &[ch("LA 1", "http://b/1"), ch("Solo B", "http://b/3")]);
         assert_eq!(db.channels().len(), 3);
         assert_eq!(db.unmerge(main.id), 1);
         assert_eq!(db.channels().len(), 4);
+    }
+    #[test]
+    fn direct_play_setting() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        assert!(!db.direct_play(), "desactivado por defecto");
+        db.set_direct_play(true);
+        assert!(db.direct_play());
+        db.set_direct_play(false);
+        assert!(!db.direct_play());
     }
     #[test]
     fn group_rules_survive_imports() {
