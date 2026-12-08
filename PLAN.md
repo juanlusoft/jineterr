@@ -43,9 +43,9 @@ Cada fase va en su rama, con tests, y solo se fusiona con la CI en verde.
 | H7 | **Gestión de canales a escala**: reglas al importar (por grupo o nombre), edición en bloque, rangos de numeración, logos | — | 2 | hecho |
 | H8 | **DVR**: reglas por título o serie, márgenes antes y después, retención automática | H1 | 2 | hecho |
 | H9 | **Estadísticas**: quién ve qué (usuario, IP, cliente), bitrate, historial de sesiones | H1 | 2 | hecho |
-| H10 | **API documentada** (tanda 1) y **webhooks** de eventos en lugar de plugins (tanda 3) | — | 1 y 3 | API hecha (v1.2.0); webhooks hecho (`feat/robust-webhooks`: CRUD, botón «probar», cola acotada, firma HMAC-SHA256; ver docs/API.md) |
+| H10 | **API documentada** (tanda 1) y **webhooks** de eventos en lugar de plugins (tanda 3) | — | 1 y 3 | API hecha (v1.2.0); webhooks hecho (CRUD, botón «probar», cola acotada, firma HMAC-SHA256; ver docs/API.md) |
 | H11 | **Imagen en GHCR para amd64 y arm64**, binario arm64 para el actualizador, actualización por `docker compose pull` | — | 1 | hecho (v1.2.0) |
-| H12 | **Robustez**: errores de base de datos como respuestas en vez de pánicos; apagado ordenado con SIGTERM | — | 3 | hecho (`feat/robust-webhooks`: SIGTERM/SIGINT con tope de 8 s, capa que convierte pánicos en 500, escrituras principales con `try_*`, bucles de fondo a prueba de fallos) |
+| H12 | **Robustez**: errores de base de datos como respuestas en vez de pánicos; apagado ordenado con SIGTERM | — | 3 | hecho (SIGTERM/SIGINT con tope de 8 s, capa que convierte pánicos en 500, escrituras principales con `try_*`, bucles de fondo a prueba de fallos) |
 | H13 | **Interfaz en varios idiomas** (español e inglés). Va la última: toca toda la interfaz | H1–H9 | 4 | hecho (`feat/i18n`: tablas `es`/`en` con `t()` en `static/index.html`; idioma por `localStorage` o `navigator.language`, selector en Ajustes → Mi cuenta y en el acceso; los mensajes de error del servidor siguen en español; sin probar en un navegador real) |
 
 Fuera de alcance, como antes: sistema de plugins (se sustituye por webhooks, H10) y compatibilidad con la base de datos de Dispatcharr.
