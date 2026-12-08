@@ -2,6 +2,7 @@
 
 Servidor IPTV en Rust centrado en canales **DASH con cifrado ClearKey** (`#KODIPROP`), con interfaz web.
 Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están en «Qué no hace».
+La interfaz está en español y en inglés (se elige sola según el navegador, y se cambia en Ajustes → Mi cuenta o en la pantalla de acceso); los mensajes de error que envía el servidor siguen en español en ambos idiomas.
 
 ## Qué hace
 - **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales, una o varias: `KID:KEY,KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive en hexadecimal o base64url, `drm_legacy`/`drm` de Kodi 21; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
@@ -11,7 +12,7 @@ Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están 
   Esquemas `cenc` (AES-CTR), `cbcs` (AES-CBC con patrón e IV constante) y `cbc1`. Con varias claves, cada pista usa la de su KID
   (`tenc` del init o `default_KID` del MPD; también los grupos `seig` de cada fragmento); si falta la de un KID, el canal no arranca y el error lo nombra.
   `cbcs`, `cbc1` y las varias claves están comprobados con fragmentos sintéticos y los vectores NIST de AES, aún no con un proveedor real.
-  Si un stream usara otro esquema (`cens`), descifra ffmpeg como respaldo, con la clave del KID de cada pista (`JINETERR_NATIVE_CENC=0` fuerza ese modo).
+  `cenc`, `cbcs` y `cbc1` están comprobados contra fragmentos de Shaka Packager y con canales reales (`cenc`). `JINETERR_NATIVE_CENC=0` hace que descifre ffmpeg con la clave del KID de cada pista.
 - **Varias fuentes por canal**: añade MPDs alternativos a mano o fusiona duplicados por nombre (🔀). Si la principal falla,
   el proxy prueba la siguiente y aparta la caída 90 s. Solo aplica a fuentes con clave ClearKey.
 - **Proxy compartido**: un solo ffmpeg por canal aunque lo vean varios clientes; se cierra 8 s después del último.
@@ -123,7 +124,7 @@ Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que 
 
 ## Qué no hace
 VOD/series de Xtream (solo TV en directo), plugins (en su lugar hay webhooks),
-DRM que no sea ClearKey (Widevine, PlayReady), el esquema `cens` en Rust (lo descifra ffmpeg).
+DRM que no sea ClearKey (Widevine, PlayReady) ni el esquema `cens` (tampoco ffmpeg lo descifra bien).
 
 ## Desarrollo
 `cargo test`. Cada push pasa los tests en GitHub Actions. Para probar de extremo a extremo hay scripts en `scripts/`:

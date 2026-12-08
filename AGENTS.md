@@ -39,6 +39,7 @@ Una prueba de humo del binario: arrancarlo con `--port 9192 --data /tmp/jineterr
 - Comentarios y textos de cara al usuario, en español, con el estilo del código existente.
 - Archivos en UTF-8 con saltos de línea LF. Antes de hacer commit, comprobar que no hay texto mal codificado (`grep -rn "Ã" src static`).
 - En `static/index.html`, todo valor interpolado pasa por `esc()`; las acciones siguen el mapa `A={}` y `data-act`.
+- Todo texto visible de `static/index.html` va por `t()` (HTML; escapa las variables), `tx()` (texto plano: `textContent`, toasts, `ask()`) o `ta()` (atributos), con la clave en las dos tablas `es` y `en`; en HTML estático, `data-i18n*`. No se concatenan frases sueltas.
 - Cambios de esquema: en `db.rs::migrate` (`CREATE TABLE IF NOT EXISTS` o `ADD COLUMN` comprobando `pragma_table_info`), para que las bases de datos antiguas y las copias restauradas se actualicen solas.
 - Ediciones localizadas: sin reformatear ni mover código ajeno al cambio.
 - Nada de secretos, listas M3U reales ni claves en el repositorio: es público.

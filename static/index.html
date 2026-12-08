@@ -267,35 +267,36 @@ select.in{appearance:auto}
 
 <!-- acceso -->
 <div id="login"><form id="lf">
-  <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small>tu televisión, en casa</small></div></div>
-  <h2 id="lt">Entrar</h2>
-  <input class="in" id="lu" placeholder="Usuario" autocomplete="username" required>
-  <input class="in" id="lp" type="password" placeholder="Contraseña" autocomplete="current-password" required>
-  <button class="btn pri" style="padding:11px">Continuar</button><div id="le"></div>
+  <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small data-i18n="brand.tag"></small></div></div>
+  <h2 id="lt"></h2>
+  <input class="in" id="lu" data-i18n-placeholder="f.user" autocomplete="username" required>
+  <input class="in" id="lp" type="password" data-i18n-placeholder="f.pass" autocomplete="current-password" required>
+  <button class="btn pri" style="padding:11px" data-i18n="btn.continue"></button><div id="le"></div>
+  <select class="in" data-lang-sel data-i18n-aria-label="lang.label" style="width:auto;justify-self:center"></select>
 </form></div>
 
 <div class="app">
   <aside class="side">
-    <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small>tu televisión, en casa</small></div></div>
+    <div class="brand"><div class="mark">J</div><div><b>Jineterr</b><small data-i18n="brand.tag"></small></div></div>
     <nav class="nav" id="nav">
-      <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg>Canales<span class="cnt" id="n-ch"></span></a>
-      <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg>Guía</a>
-      <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg>Grabaciones<span class="cnt" id="n-rec" hidden></span></a>
+      <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg><span data-i18n="nav.channels"></span><span class="cnt" id="n-ch"></span></a>
+      <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg><span data-i18n="nav.guide"></span></a>
+      <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg><span data-i18n="nav.recordings"></span><span class="cnt" id="n-rec" hidden></span></a>
       <div class="sep"></div>
-      <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg>Ajustes</a>
+      <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg><span data-i18n="nav.settings"></span></a>
     </nav>
     <div class="foot">
       <div class="status" id="status"></div>
-      <div class="me" data-act="nav" data-v="ajustes" data-sub="cuenta" title="Mi cuenta"><div class="av" id="av">?</div><div><b id="uname">…</b><small id="urole"></small></div></div>
+      <div class="me" data-act="nav" data-v="ajustes" data-sub="cuenta" data-i18n-title="sub.account"><div class="av" id="av">?</div><div><b id="uname">…</b><small id="urole"></small></div></div>
     </div>
   </aside>
 
   <main>
     <div class="top">
-      <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" placeholder="Buscar canal o programa…  ( / )" autocomplete="off"></div>
+      <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" data-i18n-placeholder="search.ph" autocomplete="off"></div>
       <div class="sp"></div>
       <div class="pill adm" id="pill"></div>
-      <button class="btn" data-act="logout" title="Cerrar sesión"><svg class="i"><use href="#i-out"/></svg><span class="lbl">Salir</span></button>
+      <button class="btn" data-act="logout" data-i18n-title="btn.logout.title"><svg class="i"><use href="#i-out"/></svg><span class="lbl" data-i18n="btn.logout"></span></button>
     </div>
 
     <!-- canales -->
@@ -307,7 +308,7 @@ select.in{appearance:auto}
         <aside class="player" id="dock">
           <div class="screen">
             <video id="v" controls playsinline></video>
-            <div class="ph">Elige un canal para verlo aquí</div>
+            <div class="ph" data-i18n="dock.ph"></div>
             <div class="badge" id="vbadge"></div>
           </div>
           <div class="pinfo" id="pinfo"></div>
@@ -323,31 +324,982 @@ select.in{appearance:auto}
 
     <!-- guía -->
     <section class="view" id="v-guia">
-      <h2 class="t">Guía</h2><p class="sub" id="gsub"></p>
-      <div class="gbar"><button class="btn sm" data-act="gshift" data-d="-10800"><svg class="i"><use href="#i-up" style="transform:rotate(-90deg);transform-origin:center"/></svg>3 h</button><div class="when" id="gwhen"></div><button class="btn sm" data-act="gshift" data-d="10800">3 h<svg class="i"><use href="#i-up" style="transform:rotate(90deg);transform-origin:center"/></svg></button><button class="btn sm" data-act="gnow">Ahora</button></div>
+      <h2 class="t" data-i18n="nav.guide"></h2><p class="sub" id="gsub"></p>
+      <div class="gbar"><button class="btn sm" data-act="gshift" data-d="-10800"><svg class="i"><use href="#i-up" style="transform:rotate(-90deg);transform-origin:center"/></svg>3 h</button><div class="when" id="gwhen"></div><button class="btn sm" data-act="gshift" data-d="10800">3 h<svg class="i"><use href="#i-up" style="transform:rotate(90deg);transform-origin:center"/></svg></button><button class="btn sm" data-act="gnow" data-i18n="guide.now"></button></div>
       <div class="chips" id="gchips"></div>
       <div class="guide"><div class="gin" id="gin"></div></div>
-      <div class="legend"><span><i style="background:#7b61ff66"></i>Ahora</span><span><i style="background:var(--s3);outline:1px solid #6fd8ff66"></i>Ya emitido (catch-up si el canal lo tiene)</span><span><i style="background:var(--s3);outline:1px solid #ff5d6c99"></i>Grabación programada</span></div>
+      <div class="legend"><span><i style="background:#7b61ff66"></i><span data-i18n="guide.now"></span></span><span><i style="background:var(--s3);outline:1px solid #6fd8ff66"></i><span data-i18n="guide.legend.past"></span></span><span><i style="background:var(--s3);outline:1px solid #ff5d6c99"></i><span data-i18n="guide.legend.rec"></span></span></div>
     </section>
 
     <!-- grabaciones -->
-    <section class="view" id="v-grab"><h2 class="t">Grabaciones</h2><p class="sub">Se programan desde la guía o con «Grabar» en un canal.</p><div id="recs"></div><div id="dvr" class="adm"></div></section>
+    <section class="view" id="v-grab"><h2 class="t" data-i18n="nav.recordings"></h2><p class="sub" data-i18n="rec.sub"></p><div id="recs"></div><div id="dvr" class="adm"></div></section>
 
     <!-- ajustes -->
-    <section class="view" id="v-ajustes"><h2 class="t">Ajustes</h2><p class="sub" id="asub"></p>
+    <section class="view" id="v-ajustes"><h2 class="t" data-i18n="nav.settings"></h2><p class="sub" id="asub"></p>
       <div class="set"><nav class="sn" id="sn"></nav><div id="sc"></div></div>
     </section>
   </main>
 </div>
 
 <nav class="tabbar">
-  <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg>Canales</a>
-  <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg>Guía</a>
-  <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg>Grabar</a>
-  <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg>Ajustes</a>
+  <a data-act="nav" data-v="canales"><svg class="i"><use href="#i-tv"/></svg><span data-i18n="nav.channels"></span></a>
+  <a data-act="nav" data-v="guia"><svg class="i"><use href="#i-cal"/></svg><span data-i18n="nav.guide"></span></a>
+  <a data-act="nav" data-v="grab"><svg class="i"><use href="#i-rec"/></svg><span data-i18n="tab.rec"></span></a>
+  <a data-act="nav" data-v="ajustes"><svg class="i"><use href="#i-gear"/></svg><span data-i18n="nav.settings"></span></a>
 </nav>
 <div id="modal"></div>
 <div id="toasts"></div>
+<script>
+/* ---------------- i18n: español (por defecto) e inglés ---------------- */
+'use strict';
+const LANGS={es:'Español',en:'English'},LOCALES={es:'es-ES',en:'en-GB'};
+/*i18n:begin*/
+const I18N={
+es:{
+"brand.tag":"tu televisión, en casa",
+"login.enter":"Entrar",
+"login.setup":"Crear administrador",
+"f.user":"Usuario",
+"f.pass":"Contraseña",
+"f.name":"Nombre",
+"f.text":"Texto",
+"btn.continue":"Continuar",
+"lang.label":"Idioma",
+"nav.channels":"Canales",
+"nav.guide":"Guía",
+"nav.recordings":"Grabaciones",
+"nav.settings":"Ajustes",
+"tab.rec":"Grabar",
+"search.ph":"Buscar canal o programa…  ( / )",
+"btn.logout":"Salir",
+"btn.logout.title":"Cerrar sesión",
+"dock.ph":"Elige un canal para verlo aquí",
+"guide.now":"Ahora",
+"guide.legend.past":"Ya emitido (catch-up si el canal lo tiene)",
+"guide.legend.rec":"Grabación programada",
+"rec.sub":"Se programan desde la guía o con «Grabar» en un canal.",
+"btn.close":"Cerrar",
+"btn.accept":"Aceptar",
+"btn.cancel":"Cancelar",
+"unit.minutes":"minutos",
+"err.title":"No se pudo hacer",
+"btn.ok":"Entendido",
+"toast.copied":"Copiado",
+"toast.saved":"Guardado",
+"toast.tokregen":"Token regenerado",
+"status.up":"Servidor en marcha",
+"status.streams":["{n} stream", "{n} streams"],
+"status.viewers":["{n} espectador", "{n} espectadores"],
+"status.none":"Sin streams abiertos",
+"status.plex_on":"Plex: visible en la red",
+"status.plex_off":"Plex: sintonizador apagado",
+"pill.streams":"Streams <b>{a}</b> / {m}",
+"pill.nolimit":"sin límite",
+"chips.all":"Todos",
+"group.none":"Sin grupo",
+"ch.select":"Seleccionar",
+"tag.catchup":"catch-up",
+"tag.timeshift":"timeshift",
+"tag.admin":"admin",
+"ch.altsrc":"fuentes alternativas",
+"ch.disabled":"desactivado",
+"ch.next":"Luego: {title} · {time}",
+"ch.noguide":"Sin guía",
+"ch.viewers":"espectadores",
+"ch.more":"Más opciones",
+"btn.stop":"Parar",
+"btn.watch":"Ver",
+"btn.record":"Grabar",
+"btn.sources":"Fuentes",
+"btn.enable":"Activar",
+"btn.disable":"Desactivar",
+"btn.download":"Descargar",
+"btn.delete":"Borrar",
+"btn.save":"Guardar",
+"btn.copy":"Copiar",
+"btn.add":"Añadir",
+"btn.edit":"Editar",
+"btn.create":"Crear",
+"btn.update":"Actualizar",
+"btn.refresh":"Refrescar",
+"btn.regen":"Regenerar",
+"btn.restore":"Restaurar",
+"btn.rules":"Reglas",
+"btn.limits":"Límites",
+"btn.filter":"Filtrar",
+"btn.renumber":"Renumerar",
+"btn.merge":"Fusionar",
+"list.nomatch":"Ningún canal coincide con la búsqueda.",
+"list.empty_admin":"Todavía no hay canales. Añade una lista M3U en Ajustes → Listas M3U.",
+"list.empty":"Todavía no hay canales.",
+"bulk.all":"Seleccionar los {n} que se ven",
+"bulk.sel":["{n} seleccionado", "{n} seleccionados"],
+"bulk.group":"Cambiar grupo…",
+"bulk.renum":"Numerar desde…",
+"bulk.clear":"Quitar selección",
+"kind.live":"EN DIRECTO",
+"kind.catch":"CATCH-UP",
+"kind.back":"TIMESHIFT",
+"kind.rec":"GRABACIÓN",
+"rec.one":"Grabación",
+"dock.prog":"Programa",
+"dock.back":"{min} min atrás, siguiendo en directo",
+"err.play":"No se pudo reproducir (formato o conexión).",
+"err.http":"Error {s}",
+"guide.sub":"Pulsa un programa: los ya emitidos se pueden ver con catch-up (si el canal lo tiene) y los que faltan se pueden grabar.",
+"guide.nochan":"Sin guía para este canal",
+"guide.nomatch":"Ningún canal coincide.",
+"rs.scheduled":"Programada",
+"rs.recording":"Grabando",
+"rs.done":"Terminada",
+"rs.failed":"Fallida",
+"rs.missed":"Perdida",
+"rs.stopped":"Detenida",
+"rec.byrule":"por regla",
+"rec.none":"Sin grabaciones todavía.",
+"sub.account":"Mi cuenta",
+"sub.lists":"Listas M3U",
+"sub.epg":"Guías (EPG)",
+"sub.groups":"Grupos",
+"sub.plex":"Plex / HDHomeRun",
+"sub.xtream":"Xtream Codes",
+"sub.users":"Usuarios",
+"sub.limits":"Límites",
+"sub.stats":"Estadísticas",
+"sub.webhooks":"Webhooks",
+"sub.backups":"Copias de seguridad",
+"sub.update":"Actualización",
+"set.sub_admin":"Todo lo de administración, ordenado por secciones.",
+"set.sub_user":"Tu cuenta y tus direcciones para reproductores.",
+"err.load":"No se pudo cargar: {e}",
+"user.maxstreams":"máx. {n} streams",
+"user.expired":"caducada {d}",
+"user.expires":"caduca {d}",
+"user.groups":["{n} grupo", "{n} grupos"],
+"live.nobody":"Nadie está viendo nada ahora mismo.",
+"live.chan":"Canal {id}",
+"live.since":"desde {time}",
+"live.unident":"+{n} sin identificar (grabaciones u otros procesos internos)",
+"th.user":"Usuario",
+"th.ip":"IP",
+"th.client":"Cliente",
+"th.since":"Desde",
+"th.sent":"Enviado",
+"th.bitrate":"Bitrate",
+"th.end":"Fin",
+"th.channel":"Canal",
+"th.duration":"Duración",
+"th.data":"Datos",
+"top.views":["{n} visualización", "{n} visualizaciones"],
+"top.nodata":"Sin datos todavía.",
+"hist.none":"Sin visualizaciones que mostrar.",
+"st.live.title":"En directo",
+"st.live.d":"Quién está viendo cada canal ahora; se actualiza solo. La IP es la que ve el servidor: detrás de un proxy inverso será la del proxy.",
+"st.top":"Lo más visto, últimos 7 días",
+"st.hist":"Historial",
+"st.hist.d":"Se conservan 30 días y hasta 50 000 visualizaciones.",
+"st.f.chan":"Canal (nombre o id)",
+"acct.signed":"Sesión iniciada como <b>{u}</b> ({r}).",
+"role.admin":"Administrador",
+"role.user":"Usuario",
+"role.admin_lc":"administrador",
+"role.user_lc":"usuario",
+"acct.pw.sub":"Mínimo 6 caracteres.",
+"acct.pw.btn":"Cambiar contraseña",
+"acct.tok":"Token personal",
+"acct.tok.sub":"Va dentro de las direcciones de abajo. Regenerarlo invalida las que ya hayas copiado.",
+"acct.lang":"Idioma",
+"acct.lang.sub":"Se guarda en este navegador.",
+"acct.urls":"Direcciones para tus reproductores",
+"acct.urls.d":"Para VLC, Plex, Jellyfin o cualquier aplicación de listas IPTV. Añade <code>&amp;group=Cine,Noticias</code> a la lista para filtrar por grupo.",
+"acct.m3u":"Lista M3U",
+"acct.xmltv":"Guía XMLTV",
+"acct.hdhr":"HDHomeRun (con token)",
+"acct.hdhr.sub":"Para Jellyfin/Emby. Plex tiene su apartado.",
+"acct.xt.sub":"Servidor para TiviMate, IPTV Smarters y similares; usuario y contraseña, los de tu cuenta.",
+"lists.d":"Las listas de canales. Al refrescarlas se conservan tus ediciones (nombres, grupos, orden…).",
+"n.channels":["{n} canal", "{n} canales"],
+"n.programs":["{n} programa", "{n} programas"],
+"acc.pasted":"texto pegado",
+"acc.updated":"actualizada {d}",
+"acc.never":"nunca",
+"acc.every":"cada {n} h",
+"acc.inuse":"{a}/{m} en uso",
+"acc.inuse0":"{a} en uso, sin límite",
+"acc.ua":"User-Agent propio",
+"acc.updtext":"Actualizar texto",
+"acc.none":"Aún no hay listas.",
+"acc.add":"Añadir una lista",
+"acc.name.ph":"Mi lista",
+"acc.xt":"Es un proveedor Xtream Codes (servidor, usuario y contraseña)",
+"acc.xt.server":"Servidor (http://dirección:puerto)",
+"acc.xt.server.ph":"http://proveedor.ejemplo:8080",
+"acc.xt.epg":"Añadir también su guía XMLTV como fuente de EPG",
+"acc.xt.d":"Se guarda como una lista normal con la dirección de descarga del proveedor. Si su servidor responde, el máximo de streams se rellena con las conexiones que te concede (salvo que pongas uno abajo).",
+"acc.url":"URL de la lista (.m3u)",
+"acc.paste":"…o pega aquí el contenido del M3U",
+"acc.hours":"Refrescar cada (horas, 0 = manual; solo con URL)",
+"acc.max":"Máximo de streams simultáneos de esta lista (0 = sin límite)",
+"acc.ua.label":"User-Agent (vacío = el de navegador por defecto)",
+"acc.default":"Lista",
+"acc.guide":"guía",
+"acc.guidefail":"Lista añadida, pero no se pudo añadir su guía: {e}",
+"acc.imported":"Importada: {a} nuevos, {u} actualizados",
+"acc.edit":"Ajustes de la lista",
+"acc.max2":"Máximo de streams simultáneos (0 = sin límite). Ahora: {n} en uso",
+"acc.ua.label2":"User-Agent (vacío = el de navegador por defecto). Se usa al descargar la lista y al abrir sus canales",
+"acc.refreshed":"Refrescada: {a} nuevos, {u} actualizados, {r} quitados",
+"acc.text.title":"Actualizar la lista",
+"acc.text.sub":"Pega el contenido nuevo del M3U. Se conservan tus ediciones.",
+"acc.text.done":"Actualizada: {a} nuevos, {u} actualizados, {r} quitados",
+"acc.delq":"¿Borrar la lista «{n}» y sus canales?",
+"dup.title":"Canales duplicados",
+"dup.d":"Une como fuentes alternativas los canales con el mismo nombre (sin HD/SD ni mayúsculas), por ejemplo de dos listas. Si la principal falla, se prueba la siguiente. Se deshace canal a canal.",
+"dup.btn":"Fusionar duplicados",
+"merge.q":"¿Fusionar canales duplicados?",
+"merge.sub":"Los canales con el mismo nombre pasan a ser fuentes alternativas de uno solo. Se puede deshacer canal a canal.",
+"merge.done":"{n} canales fusionados en {g}",
+"merge.none":"No hay duplicados que fusionar",
+"epg.title":"Guías (XMLTV)",
+"epg.d":"Programación de los canales. Los canales se enlazan solos por su <code>tvg-id</code> o por el nombre.",
+"epg.text":"texto",
+"epg.none":"Aún no hay guías.",
+"epg.add":"Añadir una guía",
+"epg.name.ph":"Mi guía",
+"epg.url":"URL del XMLTV (.xml o .xml.gz)",
+"epg.hours":"Refrescar cada (horas)",
+"epg.map.title":"Enlazar canales con la guía",
+"epg.map.d":"Busca por nombre los canales que aún no tienen guía. Respeta lo que hayas asignado a mano.",
+"epg.map.btn":"Enlazar canales",
+"epg.default":"Guía",
+"epg.imported":["Importado {n} programa", "Importados {n} programas"],
+"epg.delq":"¿Borrar esta guía?",
+"map.res":"<b>{m}</b> enlazados ({a} aproximados), {al} ya tenían guía, {u} sin guía.",
+"map.approx":"Aproximados: {l}",
+"map.unm":"Sin guía: {l}",
+"grp.d":"Activa o desactiva grupos enteros. Un grupo desactivado deja de salir en las listas y guías, y los canales nuevos que lleguen en él también nacen desactivados.",
+"grp.off":"Pulsa para desactivar todo el grupo",
+"grp.on":"Pulsa para activar todo el grupo",
+"grp.num.title":"Numeración por grupos",
+"grp.num.d":"Da un número inicial a cada grupo y pulsa «Renumerar»: los canales de cada grupo reciben números consecutivos desde ese inicio, en el orden actual de la lista. Si dos rangos (o un canal con número propio de otro grupo) chocaran, no se cambia nada y se te dice cuáles. Es el número que ven Plex (HDHomeRun) y las listas M3U.",
+"grp.norange":"sin rango",
+"grp.renum":"Renumerar canales",
+"grp.renum.q":"¿Renumerar los canales de los grupos con número inicial?",
+"grp.renum.sub":"Cada grupo recibe números consecutivos desde su inicio, en el orden actual de la lista. Si algún rango choca con otro, no se cambia nada.",
+"grp.renum.done":"{c} canales renumerados en {g} grupos",
+"plex.d":"Jineterr se anuncia en tu red como un sintonizador, así que Plex lo encuentra solo y puede ver tus canales.",
+"plex.adv":"Anunciar como sintonizador",
+"plex.adv.sub":"Sin contraseña, solo dentro de tu red local.",
+"plex.state":"Estado",
+"plex.state.sub":"Lo que ven los dispositivos de tu red.",
+"plex.visible":"Visible",
+"plex.off":"Apagado",
+"plex.src":"Tipo de fuente",
+"plex.src.sub":"Lo que se declara a Plex. «Antena» usa su guía por país y código postal.",
+"plex.antenna":"Antena",
+"plex.cable":"Cable",
+"plex.addr":"Dirección manual",
+"plex.addr.sub":"Si Plex no lo encuentra solo (puerto 80, o 9192 si no lo has abierto).",
+"plex.xml":"Guía XMLTV para Plex",
+"plex.xml.sub":"Pégala donde Plex pide la guía. Solo sirve para ver canales y leer la guía.",
+"plex.tok":"Token de streams",
+"plex.tok.sub":"Regenerarlo obliga a volver a añadir el sintonizador en Plex.",
+"plex.warn":"Mientras esté activado, cualquiera de tu red puede ver los canales sin contraseña. Desactívalo si algún día expones el puerto fuera de casa. Para el descubrimiento automático el contenedor necesita <code>--network host</code>.",
+"hd.q":"¿Regenerar el token de streams?",
+"hd.sub":"Tendrás que volver a añadir el sintonizador en Plex y cambiar la dirección de la guía.",
+"xt.d":"Permite entrar desde aplicaciones como TiviMate o IPTV Smarters con la dirección del servidor, tu usuario y tu contraseña de Jineterr. Solo TV en directo (sin películas ni series).",
+"xt.on":"Activar Xtream Codes",
+"xt.on.sub":"Apagado por defecto: este protocolo pone la contraseña dentro de las direcciones de los canales, así que puede acabar en historiales y registros de proxys. Si el servidor sale de tu red, úsalo con HTTPS.",
+"xt.server":"Servidor",
+"xt.server.sub":"La dirección que se escribe en la aplicación.",
+"xt.cred":"Usuario y contraseña",
+"xt.cred.sub":"Los de tu cuenta de Jineterr; cada usuario entra con los suyos y con sus límites.",
+"xt.fmt":"Formato",
+"xt.fmt.sub":"Solo MPEG-TS (.ts). No hay HLS (.m3u8).",
+"xt.warn":"Las cuentas caducadas no entran. Los fallos de contraseña se frenan igual que en el acceso a la web.",
+"usr.d":"Los usuarios normales ven y reproducen; solo los administradores editan.",
+"usr.new":"Nuevo usuario",
+"usr.pw6":"Contraseña (mín. 6)",
+"usr.delq":"¿Borrar al usuario «{n}»?",
+"usr.pw.title":"Contraseña de {n}",
+"usr.pw.new":"Nueva contraseña (mín. 6)",
+"usr.created":"Usuario creado",
+"usr.pw.done":"Contraseña cambiada",
+"usr.lim.title":"Límites de {n}",
+"usr.lim.sub":"Solo afectan a esta cuenta.",
+"usr.lim.max":"Streams simultáneos (0 = sin límite)",
+"usr.lim.exp":"Caduca el (vacío = nunca)",
+"usr.lim.groups":"Grupos visibles (ninguno marcado = todos)",
+"lim.d":"Protege el equipo si hay muchos canales abiertos a la vez. Cuenta un stream por canal y formato en uso (los espectadores del mismo canal comparten uno) más cada catch-up, grabación o timeshift en navegador. Los que ya están viendo no se cortan; las grabaciones programadas también cuentan.",
+"lim.max":"Máximo de streams simultáneos",
+"lim.max.sub":"0 = sin límite",
+"lim.inuse":"En uso ahora",
+"lim.direct":"Redirigir al origen los canales sin ClearKey",
+"lim.direct.sub":"El reproductor va directo a la URL del proveedor. Se pierde la conexión compartida, el failover entre fuentes, el límite de streams y el timeshift.",
+"upd.err":"No se pudo comprobar: {e}",
+"upd.avail":"Disponible la {v}",
+"upd.uptodate":"Estás al día",
+"upd.d":"Jineterr consulta la última versión publicada en su repositorio de GitHub. Al actualizar descarga el binario nuevo, comprueba su suma SHA-256, guarda antes una copia de seguridad y se reinicia solo.",
+"upd.cur":"Versión instalada",
+"upd.last":"Última publicada",
+"upd.notes":"Ver novedades",
+"upd.check":"Comprobar ahora",
+"upd.do":"Actualizar a la {v}",
+"upd.nobin":"Esa versión no publica un binario para este equipo: actualiza la imagen o compila desde el código.",
+"upd.warn":"Los streams y las grabaciones en curso se cortan unos segundos durante el reinicio. En Docker el binario nuevo vive dentro del contenedor: si lo recreas, vuelve la versión de la imagen.",
+"upd.q":"¿Actualizar a la versión {v}?",
+"upd.q.sub":"El servidor se reiniciará y los streams en curso se cortarán unos segundos.",
+"upd.downloading":"Descargando la versión nueva…",
+"upd.installed":"Instalada. Reiniciando…",
+"upd.notback":"El servidor aún no ha vuelto; recarga la página en un momento.",
+"wh.d":"Avisos de eventos (reproducciones, grabaciones, refrescos de listas y guías, fallos de fuente, actualizaciones…) a servicios como Home Assistant, ntfy o n8n. Cada aviso es un POST JSON a la URL; con un secreto se firma con HMAC-SHA256 en la cabecera <code>X-Jineterr-Signature</code>. Se permiten direcciones de tu red local. Los avisos nunca llevan URL de origen, contraseñas ni claves.",
+"wh.dropped":"<b>{n}</b> avisos descartados por cola llena desde el arranque.",
+"wh.paused":"pausado",
+"wh.signed":"firmado",
+"wh.allev":"todos los eventos",
+"wh.test":"Probar",
+"wh.none":"Aún no hay webhooks.",
+"wh.add":"Añadir webhook",
+"wh.ok":"{s} correcto",
+"wh.never":"sin entregas todavía",
+"wh.edit":"Editar webhook",
+"wh.new":"Nuevo webhook",
+"wh.sub3":"Recibe un POST JSON por cada evento elegido.",
+"wh.url":"URL (http:// o https://, hasta 2048 caracteres)",
+"wh.secret":"Secreto para firmar (opcional)",
+"wh.secret.keep":". Déjalo vacío para conservar el actual",
+"wh.nosecret":"Quitar el secreto (dejar de firmar)",
+"wh.events":"Eventos",
+"wh.active":"Activo",
+"wh.delq":"¿Borrar el webhook «{n}»?",
+"wh.delivered":"Entregado (HTTP {s})",
+"wh.fail":"No se pudo entregar: {e}",
+"bk.d":"Automática cada 24 h; se guardan las 10 últimas. Restaurar sustituye canales, cuentas, usuarios y guía, y tendrás que volver a entrar.",
+"bk.none":"Aún no hay copias.",
+"bk.make":"Crear copia ahora",
+"bk.file":"Restaurar desde archivo…",
+"bk.created":"Copia creada",
+"bk.delq":"¿Borrar esta copia?",
+"bk.restq":"¿Restaurar esta copia?",
+"bk.restsub":"Se sustituirán TODOS los datos actuales por los de la copia.",
+"bk.fileq":"¿Restaurar desde {f}?",
+"bk.filesub":"Se sustituirán TODOS los datos actuales.",
+"menu.live":"Ver en directo",
+"menu.guide":"Guía de este canal",
+"menu.rec":"Grabar ahora…",
+"menu.ts":"Ver con retraso (timeshift)…",
+"menu.src":"Fuentes del canal",
+"menu.edit":"Editar canal",
+"cg.sub":"Guía de las próximas 24 h",
+"cg.past":" y de las últimas 24",
+"cg.none":"Sin datos de guía para este canal. Asigna un ID de guía en Editar canal.",
+"prog.fromstart":"Ver desde el principio",
+"prog.live":"Directo",
+"prog.serie":"Serie",
+"prog.recserie":"Grabar serie",
+"prog.serie.title":"Crear una regla que grabe este programa cada vez que se emita",
+"prog.nodesc":"Sin descripción.",
+"prog.noact":"Este programa no se puede ver ni grabar.",
+"edit.sub":"Los cambios se conservan al refrescar la lista.",
+"edit.group":"Grupo",
+"edit.num":"Número",
+"edit.logo":"Logo (URL http/https; vacío = el de la lista)",
+"edit.epgid":"ID de guía (vacío = automático{x})",
+"edit.profile":"Perfil de stream (se aplica al abrir el canal; los espectadores ya conectados siguen con el anterior)",
+"prof.copy":"Copia directa (sin recodificar)",
+"prof.audio":"Audio a AAC (arregla AC3/EAC3)",
+"prof.transcode":"Transcodificar vídeo y audio (H.264 + AAC, usa CPU)",
+"edit.active":"Canal activo",
+"edit.up":"Subir en el orden",
+"edit.down":"Bajar en el orden",
+"edit.moved":"Orden cambiado",
+"src.title":"Fuentes de {n}",
+"src.sub":"Se prueban por orden; una que falla se aparta 90 s. Las que llevan clave ClearKey se descifran; las demás se reenvían tal cual.",
+"src.primary":"Principal",
+"src.nokey":"sin clave (directo)",
+"src.promote":"Hacer principal",
+"src.unmerge":"Separar fusionados",
+"src.add":"Añadir una fuente",
+"src.mpd":"URL del MPD",
+"src.key":"Clave KID:KEY",
+"src.key.ph":"varias: KID:KEY,KID:KEY",
+"src.key.title":"Una o varias claves ClearKey (p. ej. una para el vídeo y otra para el audio), separadas por comas; también vale el JSON de inputstream.adaptive",
+"src.label":"Etiqueta",
+"src.added":"Fuente añadida",
+"rules.title":"Reglas de importación · {n}",
+"rules.sub":"Se aplican por orden a los canales NUEVOS de esta lista; nunca a los que ya existen ni a lo que edites después. No distinguen mayúsculas ni usan expresiones regulares. «No importar» corta las demás reglas; si varias dicen «poner en el grupo», vale la primera.",
+"rules.preview":"Vista previa sobre los {n} canales actuales de la lista.",
+"rules.line":"Si {f} {m} «{v}» → {a}",
+"rules.arg":" «{g}»",
+"rules.count":["{n} canal actual coincide", "{n} canales actuales coinciden"],
+"rules.up":"Subir",
+"rules.down":"Bajar",
+"rules.empty":"Esta lista no tiene reglas.",
+"rules.new":"Nueva regla",
+"rules.if":"Si…",
+"rules.then":"Entonces…",
+"rules.target":"Grupo destino (solo con «ponerlo en el grupo»)",
+"rules.preview.btn":"Ver cuántos canales alcanza cada regla",
+"rf.group":"el grupo",
+"rf.name":"el nombre",
+"rm.contains":"contiene",
+"rm.equals":"es igual a",
+"rm.prefix":"empieza por",
+"ra.disable":"desactivar",
+"ra.set_group":"poner en el grupo",
+"ra.skip":"no importar",
+"ra.o.disable":"desactivar el canal",
+"ra.o.set_group":"ponerlo en el grupo…",
+"ra.o.skip":"no importarlo",
+"dvr.title":"Reglas de grabación",
+"dvr.d":"Cada ~10 minutos y tras cada refresco de la guía se buscan, en las próximas 48 h, los programas cuyo título coincida y se programan solos. «Solo nuevos» evita programar dos veces el mismo programa (canal + título + hora), aunque hayas borrado la grabación. También puedes crear una desde la guía con «Grabar serie».",
+"dvr.paused":"pausada",
+"dvr.eq":"Título igual a",
+"dvr.has":"Título contiene",
+"dvr.delch":"canal borrado",
+"dvr.anych":"cualquier canal",
+"dvr.onlynew":"solo nuevos",
+"dvr.nomem":"sin memoria de repetidos",
+"dvr.keep":"conserva las {n} últimas",
+"dvr.keepall":"conserva todas",
+"dvr.pads":"márgenes {a}/{b} min",
+"dvr.global":"global",
+"dvr.toggle":"Activar o pausar",
+"dvr.none":"Aún no hay reglas.",
+"dvr.pad.title":"Márgenes y retención",
+"dvr.pad.d":"Los márgenes se aplican a lo que programas desde la guía y a las reglas (una regla puede llevar los suyos). La retención borra solo grabaciones terminadas, nunca las que están grabando.",
+"dvr.before":"Empezar antes",
+"dvr.before.sub":"Minutos (0–60) que se graba antes de la hora de la guía.",
+"dvr.after":"Acabar después",
+"dvr.after.sub":"Minutos (0–60) que se sigue grabando tras la hora de la guía.",
+"dvr.ret":"Borrar las terminadas tras",
+"dvr.ret.sub":"Días desde que acabaron (0 = nunca). Se borran el archivo y la fila.",
+"rm.edit":"Editar regla",
+"rm.newrec":"Nueva regla de grabación",
+"rm.sub":"Se busca en la guía de las próximas 48 h.",
+"rm.name":"Nombre (opcional)",
+"rm.title":"El título del programa…",
+"rm.anych":"Cualquier canal",
+"rm.padb":"Margen antes (min; vacío = global)",
+"rm.pada":"Margen después (min; vacío = global)",
+"rm.keep":"Conservar las últimas N grabaciones de esta regla (0 = todas)",
+"rm.onlynew":"Solo nuevos: no volver a programar el mismo programa aunque borres la grabación",
+"rm.active":"Regla activa",
+"rule.delq":"¿Borrar la regla?",
+"rule.delsub":"Las grabaciones que ya creó se quedan.",
+"rule.saved":"Regla guardada",
+"rule.created":["{n} grabación programada", "{n} grabaciones programadas"],
+"tsh.q":"¿Cuántos minutos atrás?",
+"tsh.sub":"Máximo {max}. Solo hay lo emitido desde que alguien abrió el canal.",
+"rec.q":"¿Cuántos minutos grabar desde ahora?",
+"rec.scheduled":"Grabación programada",
+"rec.scheduled2":"Grabación programada (con los márgenes de Grabaciones)",
+"rec.delq":"¿Borrar la grabación y su archivo?",
+"bulk.max":"Máximo 5000 canales por operación: quita algunos de la selección.",
+"bulk.grp.title":"Cambiar el grupo de {n} canales",
+"bulk.grp.label":"Nombre del grupo (vacío = sin grupo)",
+"bulk.grp.sub":"Se conserva al refrescar las listas.",
+"bulk.num.title":"Numerar {n} canales desde…",
+"bulk.num.unit":"Número inicial",
+"bulk.num.sub":"Reciben números consecutivos en el orden actual de la lista. Si pisaran el número de otros canales, no se cambia nada.",
+"bulk.done":["{n} canal actualizado", "{n} canales actualizados"],
+"pw.cur":"Contraseña actual",
+"pw.new":"Nueva (mín. 6)",
+"pw.rep":"Repetir la nueva",
+"pw.mismatch":"Las dos contraseñas nuevas no coinciden",
+"pw.done":"Contraseña cambiada. Vuelve a entrar.",
+"tok.q":"¿Regenerar tu token?",
+"tok.sub":"Las direcciones que ya hayas copiado dejarán de funcionar.",
+"q":"«{x}»",
+},
+en:{
+"brand.tag":"your TV, at home",
+"login.enter":"Sign in",
+"login.setup":"Create admin account",
+"f.user":"Username",
+"f.pass":"Password",
+"f.name":"Name",
+"f.text":"Text",
+"btn.continue":"Continue",
+"lang.label":"Language",
+"nav.channels":"Channels",
+"nav.guide":"Guide",
+"nav.recordings":"Recordings",
+"nav.settings":"Settings",
+"tab.rec":"Recordings",
+"search.ph":"Search channels or programs…  ( / )",
+"btn.logout":"Sign out",
+"btn.logout.title":"Sign out",
+"dock.ph":"Pick a channel to watch it here",
+"guide.now":"Now",
+"guide.legend.past":"Already aired (catch-up if the channel has it)",
+"guide.legend.rec":"Scheduled recording",
+"rec.sub":"Schedule them from the guide or with “Record” on a channel.",
+"btn.close":"Close",
+"btn.accept":"OK",
+"btn.cancel":"Cancel",
+"unit.minutes":"minutes",
+"err.title":"Action failed",
+"btn.ok":"Got it",
+"toast.copied":"Copied",
+"toast.saved":"Saved",
+"toast.tokregen":"Token regenerated",
+"status.up":"Server running",
+"status.streams":["{n} stream", "{n} streams"],
+"status.viewers":["{n} viewer", "{n} viewers"],
+"status.none":"No open streams",
+"status.plex_on":"Plex: visible on the network",
+"status.plex_off":"Plex: tuner off",
+"pill.streams":"Streams <b>{a}</b> / {m}",
+"pill.nolimit":"no limit",
+"chips.all":"All",
+"group.none":"No group",
+"ch.select":"Select",
+"tag.catchup":"catch-up",
+"tag.timeshift":"timeshift",
+"tag.admin":"admin",
+"ch.altsrc":"alternate sources",
+"ch.disabled":"disabled",
+"ch.next":"Next: {title} · {time}",
+"ch.noguide":"No guide",
+"ch.viewers":"viewers",
+"ch.more":"More options",
+"btn.stop":"Stop",
+"btn.watch":"Watch",
+"btn.record":"Record",
+"btn.sources":"Sources",
+"btn.enable":"Enable",
+"btn.disable":"Disable",
+"btn.download":"Download",
+"btn.delete":"Delete",
+"btn.save":"Save",
+"btn.copy":"Copy",
+"btn.add":"Add",
+"btn.edit":"Edit",
+"btn.create":"Create",
+"btn.update":"Update",
+"btn.refresh":"Refresh",
+"btn.regen":"Regenerate",
+"btn.restore":"Restore",
+"btn.rules":"Rules",
+"btn.limits":"Limits",
+"btn.filter":"Filter",
+"btn.renumber":"Renumber",
+"btn.merge":"Merge",
+"list.nomatch":"No channels match your search.",
+"list.empty_admin":"No channels yet. Add an M3U playlist in Settings → M3U playlists.",
+"list.empty":"No channels yet.",
+"bulk.all":"Select all {n} shown",
+"bulk.sel":["{n} selected", "{n} selected"],
+"bulk.group":"Change group…",
+"bulk.renum":"Number from…",
+"bulk.clear":"Clear selection",
+"kind.live":"LIVE",
+"kind.catch":"CATCH-UP",
+"kind.back":"TIMESHIFT",
+"kind.rec":"RECORDING",
+"rec.one":"Recording",
+"dock.prog":"Program",
+"dock.back":"{min} min behind, following live",
+"err.play":"Couldn't play this (format or connection).",
+"err.http":"Error {s}",
+"guide.sub":"Click a program: past ones can be watched with catch-up (if the channel has it) and upcoming ones can be recorded.",
+"guide.nochan":"No guide for this channel",
+"guide.nomatch":"No channels match.",
+"rs.scheduled":"Scheduled",
+"rs.recording":"Recording",
+"rs.done":"Finished",
+"rs.failed":"Failed",
+"rs.missed":"Missed",
+"rs.stopped":"Stopped",
+"rec.byrule":"by rule",
+"rec.none":"No recordings yet.",
+"sub.account":"My account",
+"sub.lists":"M3U playlists",
+"sub.epg":"Guides (EPG)",
+"sub.groups":"Groups",
+"sub.plex":"Plex / HDHomeRun",
+"sub.xtream":"Xtream Codes",
+"sub.users":"Users",
+"sub.limits":"Limits",
+"sub.stats":"Statistics",
+"sub.webhooks":"Webhooks",
+"sub.backups":"Backups",
+"sub.update":"Updates",
+"set.sub_admin":"Everything for administration, organized by section.",
+"set.sub_user":"Your account and your player URLs.",
+"err.load":"Couldn't load: {e}",
+"user.maxstreams":"max. {n} streams",
+"user.expired":"expired {d}",
+"user.expires":"expires {d}",
+"user.groups":["{n} group", "{n} groups"],
+"live.nobody":"Nobody is watching right now.",
+"live.chan":"Channel {id}",
+"live.since":"since {time}",
+"live.unident":"+{n} unidentified (recordings or other internal processes)",
+"th.user":"User",
+"th.ip":"IP",
+"th.client":"Client",
+"th.since":"Since",
+"th.sent":"Sent",
+"th.bitrate":"Bitrate",
+"th.end":"Ended",
+"th.channel":"Channel",
+"th.duration":"Duration",
+"th.data":"Data",
+"top.views":["{n} view", "{n} views"],
+"top.nodata":"No data yet.",
+"hist.none":"No views to show.",
+"st.live.title":"Live now",
+"st.live.d":"Who is watching each channel right now; it updates by itself. The IP is the one the server sees: behind a reverse proxy it will be the proxy's.",
+"st.top":"Most watched, last 7 days",
+"st.hist":"History",
+"st.hist.d":"Kept for 30 days, up to 50,000 views.",
+"st.f.chan":"Channel (name or ID)",
+"acct.signed":"Signed in as <b>{u}</b> ({r}).",
+"role.admin":"Administrator",
+"role.user":"User",
+"role.admin_lc":"administrator",
+"role.user_lc":"user",
+"acct.pw.sub":"At least 6 characters.",
+"acct.pw.btn":"Change password",
+"acct.tok":"Personal token",
+"acct.tok.sub":"It is part of the URLs below. Regenerating it invalidates any you have already copied.",
+"acct.lang":"Language",
+"acct.lang.sub":"Saved in this browser.",
+"acct.urls":"URLs for your players",
+"acct.urls.d":"For VLC, Plex, Jellyfin or any IPTV playlist app. Add <code>&amp;group=Movies,News</code> to the playlist URL to filter by group.",
+"acct.m3u":"M3U playlist",
+"acct.xmltv":"XMLTV guide",
+"acct.hdhr":"HDHomeRun (with token)",
+"acct.hdhr.sub":"For Jellyfin/Emby. Plex has its own section.",
+"acct.xt.sub":"Server for TiviMate, IPTV Smarters and similar apps; use your account's username and password.",
+"lists.d":"Your channel playlists. Refreshing them keeps your edits (names, groups, order…).",
+"n.channels":["{n} channel", "{n} channels"],
+"n.programs":["{n} program", "{n} programs"],
+"acc.pasted":"pasted text",
+"acc.updated":"updated {d}",
+"acc.never":"never",
+"acc.every":"every {n} h",
+"acc.inuse":"{a}/{m} in use",
+"acc.inuse0":"{a} in use, no limit",
+"acc.ua":"custom User-Agent",
+"acc.updtext":"Update text",
+"acc.none":"No playlists yet.",
+"acc.add":"Add a playlist",
+"acc.name.ph":"My playlist",
+"acc.xt":"This is an Xtream Codes provider (server, username and password)",
+"acc.xt.server":"Server (http://address:port)",
+"acc.xt.server.ph":"http://provider.example:8080",
+"acc.xt.epg":"Also add its XMLTV guide as an EPG source",
+"acc.xt.d":"It is saved as a regular playlist using the provider's download URL. If its server responds, the maximum streams is filled in with the connections it grants you (unless you set one below).",
+"acc.url":"Playlist URL (.m3u)",
+"acc.paste":"…or paste the M3U contents here",
+"acc.hours":"Refresh every (hours, 0 = manual; URL only)",
+"acc.max":"Maximum simultaneous streams for this playlist (0 = no limit)",
+"acc.ua.label":"User-Agent (empty = the default browser one)",
+"acc.default":"Playlist",
+"acc.guide":"guide",
+"acc.guidefail":"Playlist added, but its guide couldn't be added: {e}",
+"acc.imported":"Imported: {a} new, {u} updated",
+"acc.edit":"Playlist settings",
+"acc.max2":"Maximum simultaneous streams (0 = no limit). Now: {n} in use",
+"acc.ua.label2":"User-Agent (empty = the default browser one). Used when downloading the playlist and opening its channels",
+"acc.refreshed":"Refreshed: {a} new, {u} updated, {r} removed",
+"acc.text.title":"Update the playlist",
+"acc.text.sub":"Paste the new M3U contents. Your edits are kept.",
+"acc.text.done":"Updated: {a} new, {u} updated, {r} removed",
+"acc.delq":"Delete the playlist “{n}” and its channels?",
+"dup.title":"Duplicate channels",
+"dup.d":"Merges channels with the same name (ignoring HD/SD and case), for example from two playlists, as alternate sources. If the main one fails, the next one is tried. It can be undone channel by channel.",
+"dup.btn":"Merge duplicates",
+"merge.q":"Merge duplicate channels?",
+"merge.sub":"Channels with the same name become alternate sources of a single one. It can be undone channel by channel.",
+"merge.done":"{n} channels merged into {g}",
+"merge.none":"No duplicates to merge",
+"epg.title":"Guides (XMLTV)",
+"epg.d":"Channel schedules. Channels are linked automatically by their <code>tvg-id</code> or by name.",
+"epg.text":"text",
+"epg.none":"No guides yet.",
+"epg.add":"Add a guide",
+"epg.name.ph":"My guide",
+"epg.url":"XMLTV URL (.xml or .xml.gz)",
+"epg.hours":"Refresh every (hours)",
+"epg.map.title":"Link channels to the guide",
+"epg.map.d":"Looks up, by name, the channels that have no guide yet. Anything you assigned by hand is kept.",
+"epg.map.btn":"Link channels",
+"epg.default":"Guide",
+"epg.imported":["Imported {n} program", "Imported {n} programs"],
+"epg.delq":"Delete this guide?",
+"map.res":"<b>{m}</b> linked ({a} approximate), {al} already had a guide, {u} without a guide.",
+"map.approx":"Approximate: {l}",
+"map.unm":"No guide: {l}",
+"grp.d":"Enable or disable whole groups. A disabled group no longer appears in playlists and guides, and new channels that arrive in it are also created disabled.",
+"grp.off":"Click to disable the whole group",
+"grp.on":"Click to enable the whole group",
+"grp.num.title":"Numbering by group",
+"grp.num.d":"Give each group a starting number and click “Renumber”: the channels of each group get consecutive numbers from that start, in the current list order. If two ranges (or a channel with its own number from another group) would collide, nothing changes and you are told which ones. These are the numbers that Plex (HDHomeRun) and the M3U playlists show.",
+"grp.norange":"no range",
+"grp.renum":"Renumber channels",
+"grp.renum.q":"Renumber the channels of the groups that have a starting number?",
+"grp.renum.sub":"Each group gets consecutive numbers from its start, in the current list order. If any range collides with another, nothing changes.",
+"grp.renum.done":"{c} channels renumbered in {g} groups",
+"plex.d":"Jineterr announces itself on your network as a tuner, so Plex finds it on its own and can watch your channels.",
+"plex.adv":"Announce as a tuner",
+"plex.adv.sub":"No password, only inside your local network.",
+"plex.state":"Status",
+"plex.state.sub":"What the devices on your network see.",
+"plex.visible":"Visible",
+"plex.off":"Off",
+"plex.src":"Source type",
+"plex.src.sub":"What is declared to Plex. “Antenna” uses its guide by country and postal code.",
+"plex.antenna":"Antenna",
+"plex.cable":"Cable",
+"plex.addr":"Manual address",
+"plex.addr.sub":"If Plex does not find it on its own (port 80, or 9192 if you have not opened it).",
+"plex.xml":"XMLTV guide for Plex",
+"plex.xml.sub":"Paste it where Plex asks for the guide. It only allows watching channels and reading the guide.",
+"plex.tok":"Streams token",
+"plex.tok.sub":"Regenerating it means you have to add the tuner to Plex again.",
+"plex.warn":"While it is enabled, anyone on your network can watch the channels without a password. Turn it off if you ever expose the port outside your home. For automatic discovery the container needs <code>--network host</code>.",
+"hd.q":"Regenerate the streams token?",
+"hd.sub":"You will have to add the tuner to Plex again and change the guide address.",
+"xt.d":"Lets apps such as TiviMate or IPTV Smarters sign in with the server address and your Jineterr username and password. Live TV only (no movies or series).",
+"xt.on":"Enable Xtream Codes",
+"xt.on.sub":"Off by default: this protocol puts the password inside the channel URLs, so it can end up in histories and proxy logs. If the server leaves your network, use it over HTTPS.",
+"xt.server":"Server",
+"xt.server.sub":"The address to enter in the app.",
+"xt.cred":"Username and password",
+"xt.cred.sub":"Those of your Jineterr account; each user signs in with their own and with their own limits.",
+"xt.fmt":"Format",
+"xt.fmt.sub":"MPEG-TS only (.ts). No HLS (.m3u8).",
+"xt.warn":"Expired accounts cannot sign in. Failed password attempts are throttled just like on web sign-in.",
+"usr.d":"Regular users can browse and play; only administrators can edit.",
+"usr.new":"New user",
+"usr.pw6":"Password (min. 6)",
+"usr.delq":"Delete the user “{n}”?",
+"usr.pw.title":"Password for {n}",
+"usr.pw.new":"New password (min. 6)",
+"usr.created":"User created",
+"usr.pw.done":"Password changed",
+"usr.lim.title":"Limits for {n}",
+"usr.lim.sub":"They only affect this account.",
+"usr.lim.max":"Simultaneous streams (0 = no limit)",
+"usr.lim.exp":"Expires on (empty = never)",
+"usr.lim.groups":"Visible groups (none checked = all)",
+"lim.d":"Protects the machine when many channels are open at once. It counts one stream per channel and format in use (viewers of the same channel share one) plus each catch-up, recording or in-browser timeshift. Those already watching are not cut off; scheduled recordings also count.",
+"lim.max":"Maximum simultaneous streams",
+"lim.max.sub":"0 = no limit",
+"lim.inuse":"In use now",
+"lim.direct":"Redirect channels without ClearKey to the source",
+"lim.direct.sub":"The player goes straight to the provider's URL. You lose the shared connection, failover between sources, the stream limit and timeshift.",
+"upd.err":"Couldn't check: {e}",
+"upd.avail":"Version {v} available",
+"upd.uptodate":"You're up to date",
+"upd.d":"Jineterr checks the latest version published in its GitHub repository. When updating, it downloads the new binary, verifies its SHA-256 checksum, saves a backup first and restarts by itself.",
+"upd.cur":"Installed version",
+"upd.last":"Latest published",
+"upd.notes":"See what's new",
+"upd.check":"Check now",
+"upd.do":"Update to {v}",
+"upd.nobin":"That release has no binary for this machine: update the image or build from source.",
+"upd.warn":"Ongoing streams and recordings are cut for a few seconds during the restart. In Docker the new binary lives inside the container: if you recreate it, the image's version comes back.",
+"upd.q":"Update to version {v}?",
+"upd.q.sub":"The server will restart and ongoing streams will be cut for a few seconds.",
+"upd.downloading":"Downloading the new version…",
+"upd.installed":"Installed. Restarting…",
+"upd.notback":"The server is not back yet; reload the page in a moment.",
+"wh.d":"Event notifications (playback, recordings, playlist and guide refreshes, source failures, updates…) sent to services such as Home Assistant, ntfy or n8n. Each notification is a JSON POST to the URL; with a secret it is signed with HMAC-SHA256 in the <code>X-Jineterr-Signature</code> header. Local network addresses are allowed. Notifications never include source URLs, passwords or keys.",
+"wh.dropped":"<b>{n}</b> notifications dropped because the queue was full since startup.",
+"wh.paused":"paused",
+"wh.signed":"signed",
+"wh.allev":"all events",
+"wh.test":"Test",
+"wh.none":"No webhooks yet.",
+"wh.add":"Add webhook",
+"wh.ok":"{s} OK",
+"wh.never":"no deliveries yet",
+"wh.edit":"Edit webhook",
+"wh.new":"New webhook",
+"wh.sub3":"Receives a JSON POST for each selected event.",
+"wh.url":"URL (http:// or https://, up to 2048 characters)",
+"wh.secret":"Signing secret (optional)",
+"wh.secret.keep":". Leave it empty to keep the current one",
+"wh.nosecret":"Remove the secret (stop signing)",
+"wh.events":"Events",
+"wh.active":"Active",
+"wh.delq":"Delete the webhook “{n}”?",
+"wh.delivered":"Delivered (HTTP {s})",
+"wh.fail":"Couldn't deliver: {e}",
+"bk.d":"Automatic every 24 h; the last 10 are kept. Restoring replaces channels, accounts, users and guide, and you will have to sign in again.",
+"bk.none":"No backups yet.",
+"bk.make":"Create backup now",
+"bk.file":"Restore from file…",
+"bk.created":"Backup created",
+"bk.delq":"Delete this backup?",
+"bk.restq":"Restore this backup?",
+"bk.restsub":"ALL current data will be replaced with the backup's.",
+"bk.fileq":"Restore from {f}?",
+"bk.filesub":"ALL current data will be replaced.",
+"menu.live":"Watch live",
+"menu.guide":"This channel's guide",
+"menu.rec":"Record now…",
+"menu.ts":"Watch with a delay (timeshift)…",
+"menu.src":"Channel sources",
+"menu.edit":"Edit channel",
+"cg.sub":"Guide for the next 24 h",
+"cg.past":" and the last 24",
+"cg.none":"No guide data for this channel. Set a guide ID in Edit channel.",
+"prog.fromstart":"Watch from the start",
+"prog.live":"Live",
+"prog.serie":"Series",
+"prog.recserie":"Record series",
+"prog.serie.title":"Create a rule that records this program every time it airs",
+"prog.nodesc":"No description.",
+"prog.noact":"This program cannot be watched or recorded.",
+"edit.sub":"Your changes are kept when the playlist is refreshed.",
+"edit.group":"Group",
+"edit.num":"Number",
+"edit.logo":"Logo (http/https URL; empty = the playlist's)",
+"edit.epgid":"Guide ID (empty = automatic{x})",
+"edit.profile":"Stream profile (applied when the channel is opened; viewers already connected keep the previous one)",
+"prof.copy":"Direct copy (no re-encoding)",
+"prof.audio":"Audio to AAC (fixes AC3/EAC3)",
+"prof.transcode":"Transcode video and audio (H.264 + AAC, uses CPU)",
+"edit.active":"Channel enabled",
+"edit.up":"Move up in the order",
+"edit.down":"Move down in the order",
+"edit.moved":"Order changed",
+"src.title":"Sources for {n}",
+"src.sub":"They are tried in order; one that fails is set aside for 90 s. Those with a ClearKey are decrypted; the others are forwarded as they are.",
+"src.primary":"Primary",
+"src.nokey":"no key (direct)",
+"src.promote":"Make primary",
+"src.unmerge":"Split merged ones",
+"src.add":"Add a source",
+"src.mpd":"MPD URL",
+"src.key":"KID:KEY key",
+"src.key.ph":"several: KID:KEY,KID:KEY",
+"src.key.title":"One or more ClearKey keys (e.g. one for video and one for audio), separated by commas; the inputstream.adaptive JSON also works",
+"src.label":"Label",
+"src.added":"Source added",
+"rules.title":"Import rules · {n}",
+"rules.sub":"They are applied in order to NEW channels of this playlist only; never to channels that already exist or to anything you edit later. They are case-insensitive and do not use regular expressions. “Don't import” stops the remaining rules; if several say “put in group”, the first one wins.",
+"rules.preview":"Preview over the {n} channels currently in the list.",
+"rules.line":"If {f} {m} “{v}” → {a}",
+"rules.arg":" “{g}”",
+"rules.count":["{n} current channel matches", "{n} current channels match"],
+"rules.up":"Move up",
+"rules.down":"Move down",
+"rules.empty":"This playlist has no rules.",
+"rules.new":"New rule",
+"rules.if":"If…",
+"rules.then":"Then…",
+"rules.target":"Target group (only with “put it in the group”)",
+"rules.preview.btn":"See how many channels each rule reaches",
+"rf.group":"the group",
+"rf.name":"the name",
+"rm.contains":"contains",
+"rm.equals":"equals",
+"rm.prefix":"starts with",
+"ra.disable":"disable",
+"ra.set_group":"put in group",
+"ra.skip":"don't import",
+"ra.o.disable":"disable the channel",
+"ra.o.set_group":"put it in the group…",
+"ra.o.skip":"don't import it",
+"dvr.title":"Recording rules",
+"dvr.d":"Every ~10 minutes and after each guide refresh, the next 48 h are searched for programs whose title matches, and they are scheduled automatically. “New only” avoids scheduling the same program twice (channel + title + time), even if you deleted the recording. You can also create one from the guide with “Record series”.",
+"dvr.paused":"paused",
+"dvr.eq":"Title equals",
+"dvr.has":"Title contains",
+"dvr.delch":"deleted channel",
+"dvr.anych":"any channel",
+"dvr.onlynew":"new only",
+"dvr.nomem":"no repeat memory",
+"dvr.keep":"keeps the last {n}",
+"dvr.keepall":"keeps all",
+"dvr.pads":"margins {a}/{b} min",
+"dvr.global":"global",
+"dvr.toggle":"Enable or pause",
+"dvr.none":"No rules yet.",
+"dvr.pad.title":"Margins and retention",
+"dvr.pad.d":"Margins apply to what you schedule from the guide and to rules (a rule can have its own). Retention only deletes finished recordings, never ones that are recording.",
+"dvr.before":"Start early",
+"dvr.before.sub":"Minutes (0–60) to record before the guide time.",
+"dvr.after":"Finish late",
+"dvr.after.sub":"Minutes (0–60) to keep recording after the guide time.",
+"dvr.ret":"Delete finished ones after",
+"dvr.ret.sub":"Days since they finished (0 = never). Both the file and the entry are deleted.",
+"rm.edit":"Edit rule",
+"rm.newrec":"New recording rule",
+"rm.sub":"The guide for the next 48 h is searched.",
+"rm.name":"Name (optional)",
+"rm.title":"The program title…",
+"rm.anych":"Any channel",
+"rm.padb":"Margin before (min; empty = global)",
+"rm.pada":"Margin after (min; empty = global)",
+"rm.keep":"Keep the last N recordings of this rule (0 = all)",
+"rm.onlynew":"New only: do not schedule the same program again even if you delete the recording",
+"rm.active":"Rule enabled",
+"rule.delq":"Delete the rule?",
+"rule.delsub":"Recordings it already created are kept.",
+"rule.saved":"Rule saved",
+"rule.created":["{n} recording scheduled", "{n} recordings scheduled"],
+"tsh.q":"How many minutes back?",
+"tsh.sub":"Maximum {max}. Only what has aired since someone opened the channel is available.",
+"rec.q":"How many minutes to record from now?",
+"rec.scheduled":"Recording scheduled",
+"rec.scheduled2":"Recording scheduled (with the margins from Recordings)",
+"rec.delq":"Delete the recording and its file?",
+"bulk.max":"Maximum 5000 channels per operation: remove some from the selection.",
+"bulk.grp.title":"Change the group of {n} channels",
+"bulk.grp.label":"Group name (empty = no group)",
+"bulk.grp.sub":"Kept when the playlists are refreshed.",
+"bulk.num.title":"Number {n} channels from…",
+"bulk.num.unit":"Starting number",
+"bulk.num.sub":"They get consecutive numbers in the current list order. If they would overwrite other channels' numbers, nothing changes.",
+"bulk.done":["{n} channel updated", "{n} channels updated"],
+"pw.cur":"Current password",
+"pw.new":"New (min. 6)",
+"pw.rep":"Repeat the new one",
+"pw.mismatch":"The two new passwords do not match",
+"pw.done":"Password changed. Please sign in again.",
+"tok.q":"Regenerate your token?",
+"tok.sub":"URLs you have already copied will stop working.",
+"q":"“{x}”",
+}};
+/*i18n:end*/
+/* t(): texto HTML (las variables se escapan; la plantilla es de confianza y puede llevar <b>, <code>).
+   tx(): texto plano sin escapar, para textContent, toasts y ask(); ta(): plano escapado para atributos.
+   th: alias de t, para funciones donde una variable local llamada t la tapa. Una plantilla con
+   array es un plural [uno, otro] que se elige con {n}. */
+let LANG=(()=>{let l;try{l=localStorage.getItem('jineterr.lang')}catch{}return typeof l==='string'&&Object.hasOwn(LANGS,l)?l:(/^es/i.test(navigator.language||'')?'es':'en')})();
+const LOC=()=>LOCALES[LANG];
+const MISS=new Set(),PR={};
+function tpl(k,v,raw){
+  let s=I18N[LANG][k];if(s===undefined)s=I18N.es[k];
+  if(s===undefined){if(!MISS.has(k)){MISS.add(k);console.warn('i18n: missing key',k)}return String(k)}
+  if(Array.isArray(s))s=s[(PR[LANG]||(PR[LANG]=new Intl.PluralRules(LANG))).select(+(v&&v.n))==='one'?0:1];
+  return s.replace(/\{(\w+)\}/g,(m,n)=>v&&Object.hasOwn(v,n)?(raw?String(v[n]??''):esc(v[n])):m);
+}
+const t=(k,v)=>tpl(k,v,false),th=t,tx=(k,v)=>tpl(k,v,true),ta=(k,v)=>esc(tpl(k,v,true));
+const langOpts=()=>Object.entries(LANGS).map(([k,n])=>`<option value="${k}"${k===LANG?' selected':''}>${n}</option>`).join('');
+function applyI18n(){
+  document.documentElement.lang=LANG;
+  $$('[data-i18n]').forEach(e=>{e.textContent=tx(e.dataset.i18n)});
+  for(const a of ['placeholder','title','aria-label'])$$(`[data-i18n-${a}]`).forEach(e=>e.setAttribute(a,tx(e.getAttribute('data-i18n-'+a))));
+  $$('select[data-lang-sel]').forEach(s=>{s.innerHTML=langOpts()});
+  $('#lt').textContent=S.setup?tx('login.setup'):tx('login.enter');
+}
+function setLang(l){
+  if(!Object.hasOwn(LANGS,l))return;
+  LANG=l;try{localStorage.setItem('jineterr.lang',l)}catch{}
+  applyI18n();
+  if(S.me){$('#urole').textContent=S.me.admin?tx('role.admin'):tx('role.user');render()}
+}
+document.addEventListener('change',e=>{const s=e.target.closest?.('select[data-lang-sel]');if(s)setLang(s.value)});
+</script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -356,8 +1308,8 @@ const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const S={me:null,chs:[],accs:[],epgs:[],nn:{},live:{},recs:[],groups:[],cfg:null,hd:null,view:'canales',sub:'cuenta',group:'',q:'',play:null,gFrom:0,gData:{},gGroup:'',rt:0,sessions:[],sel:new Set(),rules:[],rr:[],rprev:false};
 S.hq={user:'',channel:''};
 const now=()=>Math.floor(Date.now()/1000);
-const fmtT=t=>new Date(t*1000).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
-const fmtD=t=>new Date(t*1000).toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'});
+const fmtT=t=>new Date(t*1000).toLocaleTimeString(LOC(),{hour:'2-digit',minute:'2-digit'});
+const fmtD=t=>new Date(t*1000).toLocaleDateString(LOC(),{weekday:'short',day:'numeric',month:'short'});
 const fmtDT=t=>fmtD(t)+' '+fmtT(t);
 const mmss=t=>{t=Math.max(0,Math.round(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
 const fmtB=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
@@ -379,16 +1331,16 @@ const safe=f=>async(...a)=>{try{await f(...a)}catch(e){toast(String(e.message||e
 
 /* ---------------- ventanas ---------------- */
 let mres=null;
-function modal(html,wide){$('#modal').innerHTML=`<div class="mb" data-act="mclose"></div><div class="md${wide?' wide':''}"><button class="btn ic sm x" data-act="mclose" title="Cerrar">${ic('x')}</button>${html}</div>`;$('#modal').classList.add('on')}
+function modal(html,wide){$('#modal').innerHTML=`<div class="mb" data-act="mclose"></div><div class="md${wide?' wide':''}"><button class="btn ic sm x" data-act="mclose" title="${ta('btn.close')}">${ic('x')}</button>${html}</div>`;$('#modal').classList.add('on')}
 function mclose(v=false){const r=mres;mres=null;if(r)r(v);$('#modal').classList.remove('on');$('#modal').innerHTML=''}
-function ask(msg,{ok='Aceptar',bad=false,sub=''}={}){return new Promise(res=>{mres=res;modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn ${bad?'bad':'pri'}" data-act="mok">${esc(ok)}</button></div>`)})}
-function askNum(msg,def,{unit='minutos',ok='Aceptar',sub=''}={}){return new Promise(res=>{mres=v=>res(v?+$('#mn').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(unit)}</label><input class="in" id="mn" type="number" min="1" value="${def}"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mn')?.select(),50)})}
-function askText(msg,label,def='',{ok='Aceptar',sub=''}={}){return new Promise(res=>{mres=v=>res(v?$('#mt').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(label)}</label><input class="in" id="mt" value="${esc(def)}" list="grplist" autocomplete="off"><datalist id="grplist">${S.groups.map(g=>`<option value="${esc(g.name)}">`).join('')}</datalist><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mt')?.focus(),50)})}
-function errModal(msg){modal(`<h3>No se pudo hacer</h3><div class="sub3" style="white-space:pre-wrap">${esc(msg)}</div><div class="mf"><button class="btn pri" data-act="mclose">Entendido</button></div>`)}
-async function copy(t){try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();document.execCommand('copy');a.remove()}toast('Copiado','ok')}
+function ask(msg,{ok=tx('btn.accept'),bad=false,sub=''}={}){return new Promise(res=>{mres=res;modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn ${bad?'bad':'pri'}" data-act="mok">${esc(ok)}</button></div>`)})}
+function askNum(msg,def,{unit=tx('unit.minutes'),ok=tx('btn.accept'),sub=''}={}){return new Promise(res=>{mres=v=>res(v?+$('#mn').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(unit)}</label><input class="in" id="mn" type="number" min="1" value="${def}"><div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mn')?.select(),50)})}
+function askText(msg,label,def='',{ok=tx('btn.accept'),sub=''}={}){return new Promise(res=>{mres=v=>res(v?$('#mt').value:null);modal(`<h3>${esc(msg)}</h3>${sub?`<div class="sub3">${esc(sub)}</div>`:''}<label class="f">${esc(label)}</label><input class="in" id="mt" value="${esc(def)}" list="grplist" autocomplete="off"><datalist id="grplist">${S.groups.map(g=>`<option value="${esc(g.name)}">`).join('')}</datalist><div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="mok">${esc(ok)}</button></div>`);setTimeout(()=>$('#mt')?.focus(),50)})}
+function errModal(msg){modal(`<h3>${t('err.title')}</h3><div class="sub3" style="white-space:pre-wrap">${esc(msg)}</div><div class="mf"><button class="btn pri" data-act="mclose">${t('btn.ok')}</button></div>`)}
+async function copy(t){try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();document.execCommand('copy');a.remove()}toast(tx('toast.copied'),'ok')}
 
 /* ---------------- acceso ---------------- */
-async function showLogin(){const st=await (await fetch('/api/status')).json();S.setup=st.setup_needed;$('#lt').textContent=S.setup?'Crear administrador':'Entrar';$('#login').classList.add('on')}
+async function showLogin(){const st=await (await fetch('/api/status')).json();S.setup=st.setup_needed;$('#lt').textContent=S.setup?tx('login.setup'):tx('login.enter');$('#login').classList.add('on')}
 $('#lf').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch(S.setup?'/api/setup':'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:$('#lu').value,password:$('#lp').value})});if(r.ok){$('#lp').value='';$('#le').textContent='';$('#login').classList.remove('on');init()}else $('#le').textContent=await r.text()});
 
 /* ---------------- carga ---------------- */
@@ -401,7 +1353,7 @@ async function loadCfg(){if(!S.me?.admin)return;try{S.cfg=await jget('/api/setti
 async function init(){
   const r=await fetch('/api/me');if(!r.ok){showLogin();return}
   S.me=await r.json();document.body.classList.toggle('admin',!!S.me.admin);
-  $('#uname').textContent=S.me.username;$('#av').textContent=S.me.username[0];$('#urole').textContent=S.me.admin?'Administrador':'Usuario';
+  $('#uname').textContent=S.me.username;$('#av').textContent=S.me.username[0];$('#urole').textContent=S.me.admin?tx('role.admin'):tx('role.user');
   await Promise.all([loadChannels(),loadGroups(),loadNow(),loadRecs(),loadLive().catch(()=>{}),loadCfg()]);
   route();startTimers();
 }
@@ -424,47 +1376,47 @@ function render(){
 }
 function renderStatus(){
   const n=S.sessions.length,viewers=Object.values(S.live).reduce((a,b)=>a+b,0);
-  $('#status').innerHTML=`<div><span class="dot"></span>Servidor en marcha</div><div><span class="dot ${n?'':'off'}"></span>${n?`${n} stream${n>1?'s':''} · ${viewers} espectador${viewers>1?'es':''}`:'Sin streams abiertos'}</div>`+(S.me.admin&&S.cfg?`<div><span class="dot ${S.hd?.open?'':'off'}"></span>Plex: ${S.hd?.open?'visible en la red':'sintonizador apagado'}</div>`:'');
-  if(S.cfg)$('#pill').innerHTML=`${ic('gauge')}Streams <b>${S.cfg.active_streams}</b> / ${S.cfg.max_streams||'sin límite'}`;
+  $('#status').innerHTML=`<div><span class="dot"></span>${t('status.up')}</div><div><span class="dot ${n?'':'off'}"></span>${n?`${t('status.streams',{n})} · ${t('status.viewers',{n:viewers})}`:t('status.none')}</div>`+(S.me.admin&&S.cfg?`<div><span class="dot ${S.hd?.open?'':'off'}"></span>${S.hd?.open?t('status.plex_on'):t('status.plex_off')}</div>`:'');
+  if(S.cfg)$('#pill').innerHTML=`${ic('gauge')}${t('pill.streams',{a:S.cfg.active_streams,m:S.cfg.max_streams||tx('pill.nolimit')})}`;
 }
 
 /* ---------------- canales ---------------- */
-function chipsHtml(sel,act){const gs=S.groups.filter(g=>S.me.admin||g.enabled>0);return `<span class="chip ${!sel?'on':''}" data-act="${act}" data-g="">Todos<small>${S.chs.filter(c=>S.me.admin||c.enabled).length}</small></span>`+gs.map(g=>`<span class="chip ${sel===g.name?'on':''} ${g.enabled?'':'off'}" data-act="${act}" data-g="${esc(g.name)}">${esc(g.name||'Sin grupo')}<small>${S.me.admin?g.enabled+'/'+g.total:g.enabled}</small></span>`).join('')}
+function chipsHtml(sel,act){const gs=S.groups.filter(g=>S.me.admin||g.enabled>0);return `<span class="chip ${!sel?'on':''}" data-act="${act}" data-g="">${t('chips.all')}<small>${S.chs.filter(c=>S.me.admin||c.enabled).length}</small></span>`+gs.map(g=>`<span class="chip ${sel===g.name?'on':''} ${g.enabled?'':'off'}" data-act="${act}" data-g="${esc(g.name)}">${esc(g.name||tx('group.none'))}<small>${S.me.admin?g.enabled+'/'+g.total:g.enabled}</small></span>`).join('')}
 function filtered(group=S.group){const q=S.q.trim().toLowerCase();return S.chs.filter(c=>(S.me.admin||c.enabled)&&(!group||c.group===group)&&(!q||c.name.toLowerCase().includes(q)||(S.nn[c.id]?.now?.title||'').toLowerCase().includes(q)))}
 function rowHtml(c){
   const n=S.nn[c.id],nw=n?.now,nx=n?.next,playing=S.play?.kind==='live'&&S.play.id==c.id,t=now();
   const pct=nw?Math.max(0,Math.min(100,(t-nw.start)/Math.max(1,nw.stop-nw.start)*100)):0,v=S.live[c.id];
   return `<div class="ch${playing?' playing':''}${c.enabled?'':' dis'}">${logo(c)}
-  <div style="min-width:0"><div class="nm">${S.me.admin?`<input type="checkbox" class="ck" data-act="sel" data-id="${c.id}" ${S.sel.has(c.id)?'checked':''} title="Seleccionar">`:''}${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
-  ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">Luego: ${esc(nx.title)} · ${fmtT(nx.start)}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):'Sin guía'}</b></div>`}</div>
-  <div class="acts">${v?`<span class="eye" title="espectadores">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">EN DIRECTO</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">Parar</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">Ver</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="Más opciones">${ic('more')}</button></div></div>`;
+  <div style="min-width:0"><div class="nm">${S.me.admin?`<input type="checkbox" class="ck" data-act="sel" data-id="${c.id}" ${S.sel.has(c.id)?'checked':''} title="${ta('ch.select')}">`:''}${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?`<span class="tg c">${th('tag.catchup')}</span>`:''}${c.extra_sources?`<span class="tg v" title="${ta('ch.altsrc')}">×${c.extra_sources+1}</span>`:''}${c.enabled?'':`<span class="tg g">${th('ch.disabled')}</span>`}</div>
+  ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">${th('ch.next',{title:nx.title,time:fmtT(nx.start)})}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):th('ch.noguide')}</b></div>`}</div>
+  <div class="acts">${v?`<span class="eye" title="${ta('ch.viewers')}">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">${th('kind.live')}</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="${ta('ch.more')}">${ic('more')}</button></div></div>`;
 }
-function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?'Ningún canal coincide con la búsqueda.':(S.me.admin?'Todavía no hay canales. Añade una lista M3U en Ajustes → Listas M3U.':'Todavía no hay canales.')}</div>`;renderBulk()}
+function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?t('list.nomatch'):(S.me.admin?t('list.empty_admin'):t('list.empty'))}</div>`;renderBulk()}
 function renderBulk(){
   const b=$('#bulk');if(!S.me?.admin){b.hidden=true;return}
   for(const i of [...S.sel])if(!chById(i))S.sel.delete(i);
   const ids=filtered().map(c=>c.id),n=S.sel.size,all=ids.length>0&&ids.every(i=>S.sel.has(i));
   b.hidden=!ids.length;
-  b.innerHTML=`<label><input type="checkbox" class="ck" data-act="selall" ${all?'checked':''}>Seleccionar los ${ids.length} que se ven</label>`+(n?`<b>${n} seleccionado${n>1?'s':''}</b><button class="btn sm" data-act="bk" data-a="enable">Activar</button><button class="btn sm" data-act="bk" data-a="disable">Desactivar</button><button class="btn sm" data-act="bk" data-a="set_group">Cambiar grupo…</button><button class="btn sm" data-act="bk" data-a="renumber">Numerar desde…</button><button class="btn sm" data-act="selclr">Quitar selección</button>`:'')}
+  b.innerHTML=`<label><input type="checkbox" class="ck" data-act="selall" ${all?'checked':''}>${t('bulk.all',{n:ids.length})}</label>`+(n?`<b>${t('bulk.sel',{n})}</b><button class="btn sm" data-act="bk" data-a="enable">${t('btn.enable')}</button><button class="btn sm" data-act="bk" data-a="disable">${t('btn.disable')}</button><button class="btn sm" data-act="bk" data-a="set_group">${t('bulk.group')}</button><button class="btn sm" data-act="bk" data-a="renumber">${t('bulk.renum')}</button><button class="btn sm" data-act="selclr">${t('bulk.clear')}</button>`:'')}
 function renderCanales(){$('#chips').innerHTML=chipsHtml(S.group,'grp');renderList();renderDock()}
 
 /* ---------------- reproductor ---------------- */
-const KIND={live:'EN DIRECTO',catch:'CATCH-UP',back:'TIMESHIFT',rec:'GRABACIÓN'};
+const KIND={live:'kind.live',catch:'kind.catch',back:'kind.back',rec:'kind.rec'};
 function renderDock(){
   const p=S.play,d=$('#dock');d.classList.toggle('on',!!p);
   if(!p){$('#pinfo').innerHTML='';$('#vbadge').innerHTML='';$('#seek').hidden=true;$('#pctl').hidden=true;return}
-  const c=chById(p.id)||{name:p.title||'Grabación'};
+  const c=chById(p.id)||{name:p.title||tx('rec.one')};
   let sub='';
-  if(p.kind==='live'){const w=S.nn[p.id]?.now;sub=w?`${w.title} · ${fmtT(w.start)}–${fmtT(w.stop)}`:'';const v=S.live[p.id];if(v)sub+=(sub?' · ':'')+`${v} espectador${v>1?'es':''}`}
-  else if(p.kind==='catch')sub=`${p.title||'Programa'} · ${fmtDT(p.start)}`;
-  else if(p.kind==='back')sub=`${p.min} min atrás, siguiendo en directo`;
+  if(p.kind==='live'){const w=S.nn[p.id]?.now;sub=w?`${w.title} · ${fmtT(w.start)}–${fmtT(w.stop)}`:'';const v=S.live[p.id];if(v)sub+=(sub?' · ':'')+tx('status.viewers',{n:v})}
+  else if(p.kind==='catch')sub=`${p.title||tx('dock.prog')} · ${fmtDT(p.start)}`;
+  else if(p.kind==='back')sub=tx('dock.back',{min:p.min});
   else sub=p.title||'';
-  $('#vbadge').innerHTML=`<span class="${p.kind==='live'?'l':''}">${p.kind==='live'?'● ':''}${KIND[p.kind]}</span>`;
+  $('#vbadge').innerHTML=`<span class="${p.kind==='live'?'l':''}">${p.kind==='live'?'● ':''}${t(KIND[p.kind])}</span>`;
   $('#pinfo').innerHTML=`<h3>${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}</h3><div class="sub2">${esc(sub)}</div>${p.err?`<div class="err">⚠ ${esc(p.err)}</div>`:''}`;
   const cu=p.kind==='catch';$('#seek').hidden=!cu;
   if(cu){$('#cur').max=Math.max(10,p.stop-p.start-40);$('#cur').value=p.offset;cuLabel()}
-  const b=[`<button class="btn bad" data-act="stop">${ic('stop')}Parar</button>`];
-  if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}Grabar</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}Guía</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}Fuentes</button>`)}
+  const b=[`<button class="btn bad" data-act="stop">${ic('stop')}${t('btn.stop')}</button>`];
+  if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}${t('btn.record')}</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}${t('nav.guide')}</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}${t('btn.sources')}</button>`)}
   $('#pctl').innerHTML=b.join('');$('#pctl').hidden=false;
 }
 function startPlay(o){
@@ -473,7 +1425,7 @@ function startPlay(o){
   if(innerWidth<=980)$('#dock').scrollIntoView({block:'start',behavior:'smooth'});
 }
 function stopPlay(){const v=$('#v');v.pause();v.removeAttribute('src');v.load();S.play=null;renderList();renderDock()}
-$('#v').addEventListener('error',async()=>{const src=$('#v').getAttribute('src');if(!src||!S.play)return;const c=new AbortController();try{const r=await fetch(src,{signal:c.signal});S.play.err=r.ok?'No se pudo reproducir (formato o conexión).':((await r.text())||'Error '+r.status).slice(0,220);renderDock()}catch{}c.abort()});
+$('#v').addEventListener('error',async()=>{const src=$('#v').getAttribute('src');if(!src||!S.play)return;const c=new AbortController();try{const r=await fetch(src,{signal:c.signal});S.play.err=r.ok?tx('err.play'):((await r.text())||tx('err.http',{s:r.status})).slice(0,220);renderDock()}catch{}c.abort()});
 const cuPos=()=>S.play?.kind==='catch'?S.play.offset+($('#v').currentTime||0):0;
 function cuLabel(){const p=S.play;if(p?.kind==='catch')$('#cut').textContent=mmss(cuPos())+' / '+mmss(p.stop-p.start)}
 $('#v').addEventListener('timeupdate',()=>{if(S.play?.kind==='catch'){cuLabel();if(document.activeElement!==$('#cur'))$('#cur').value=Math.round(cuPos())}});
@@ -486,7 +1438,7 @@ async function renderGuia(){
   if(!S.gFrom)S.gFrom=gAlign();
   const from=S.gFrom,to=from+21600,rt=++S.rt;
   $('#gwhen').textContent=fmtD(from)+' · '+fmtT(from)+' – '+fmtT(to);
-  $('#gsub').textContent='Pulsa un programa: los ya emitidos se pueden ver con catch-up (si el canal lo tiene) y los que faltan se pueden grabar.';
+  $('#gsub').textContent=tx('guide.sub');
   $('#gchips').innerHTML=chipsHtml(S.gGroup,'ggrp');
   try{S.gData=await jget(`/api/guide?from=${from}&to=${to}`)}catch(e){toast(e.message,'err')}
   if(rt!==S.rt||S.view!=='guia')return;
@@ -499,253 +1451,254 @@ async function renderGuia(){
       const rec=active.some(r=>r.channel_id===c.id&&r.start<p.stop&&r.stop>p.start);
       const cls=p.stop<=t?'past':(p.start<=t?'now':'');
       return `<div class="pg ${cls}${rec?' rec':''}" style="left:${(s-from)/21600*100}%;width:calc(${w}% - 3px)" data-act="prog" data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" title="${esc(p.title)}"><b>${esc(p.title)}</b><small>${rec?'⏺ ':''}${p.start<from?'◂ ':''}${fmtT(p.start)}–${fmtT(p.stop)}</small></div>`}).join('');
-    return `<div class="g-row"><div class="g-ch" data-act="chmenu" data-id="${c.id}">${logo(c)}<span>${esc(c.name)}</span></div><div class="g-prog">${blocks||`<div style="padding:18px 12px;color:var(--mu2);font-size:12px">Sin guía para este canal</div>`}</div></div>`}).join('');
+    return `<div class="g-row"><div class="g-ch" data-act="chmenu" data-id="${c.id}">${logo(c)}<span>${esc(c.name)}</span></div><div class="g-prog">${blocks||`<div style="padding:18px 12px;color:var(--mu2);font-size:12px">${th('guide.nochan')}</div>`}</div></div>`}).join('');
   const nl=t>=from&&t<=to?`<div class="nowline" style="left:calc(var(--cw) + (100% - var(--cw)) * ${(t-from)/21600})"></div>`:'';
-  $('#gin').innerHTML=`<div class="g-head"><div></div><div class="g-time">${slots}</div></div>${rows||'<div class="empty" style="margin:16px">Ningún canal coincide.</div>'}${nl}`;
+  $('#gin').innerHTML=`<div class="g-head"><div></div><div class="g-time">${slots}</div></div>${rows||`<div class="empty" style="margin:16px">${th('guide.nomatch')}</div>`}${nl}`;
 }
 
 /* ---------------- grabaciones ---------------- */
-const RS={scheduled:'Programada',recording:'Grabando',done:'Terminada',failed:'Fallida',missed:'Perdida',stopped:'Detenida'};
+const RS={scheduled:'rs.scheduled',recording:'rs.recording',done:'rs.done',failed:'rs.failed',missed:'rs.missed',stopped:'rs.stopped'};
 function renderRecs(){renderRecList();if(S.me.admin)renderDvr()}
 function renderRecList(){
-  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]||r.status}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.rule_id?' · por regla':''}${r.error?' · '+esc(r.error):''}</small></div>
-  <div class="acts">${r.file&&r.size?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">Ver</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">Descargar</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">Parar</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">Borrar</span></button>`:''}</div></div>`).join(''):`<div class="empty">Sin grabaciones todavía.</div>`;
+  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]?t(RS[r.status]):esc(r.status)}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.rule_id?' · '+t('rec.byrule'):''}${r.error?' · '+esc(r.error):''}</small></div>
+  <div class="acts">${r.file&&r.size?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">${t('btn.download')}</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">${t('btn.delete')}</span></button>`:''}</div></div>`).join(''):`<div class="empty">${t('rec.none')}</div>`;
 }
 
 /* ---------------- ajustes ---------------- */
-const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['xtream','Xtream Codes','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['estadisticas','Estadísticas','clock',1],['webhooks','Webhooks','radio',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
+const SUBS=[['cuenta','sub.account','users',0],['listas','sub.lists','list',1],['epg','sub.epg','cal',1],['grupos','sub.groups','tv',1],['plex','sub.plex','radio',1],['xtream','sub.xtream','radio',1],['usuarios','sub.users','users',1],['limites','sub.limits','gauge',1],['estadisticas','sub.stats','clock',1],['webhooks','sub.webhooks','radio',1],['copias','sub.backups','disk',1],['version','sub.update','refresh',1]];
 const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
-const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
+const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}${th('btn.copy')}</button></div>`;
 async function renderAjustes(){
   const subs=SUBS.filter(s=>S.me.admin||!s[3]);if(!subs.some(s=>s[0]===S.sub))S.sub='cuenta';
-  $('#sn').innerHTML=subs.map(s=>`<a class="${s[0]===S.sub?'on':''}" data-act="sub" data-s="${s[0]}">${ic(s[2])}${s[1]}</a>`).join('');
-  $('#asub').textContent=S.me.admin?'Todo lo de administración, ordenado por secciones.':'Tu cuenta y tus direcciones para reproductores.';
+  $('#sn').innerHTML=subs.map(s=>`<a class="${s[0]===S.sub?'on':''}" data-act="sub" data-s="${s[0]}">${ic(s[2])}${t(s[1])}</a>`).join('');
+  $('#asub').textContent=S.me.admin?tx('set.sub_admin'):tx('set.sub_user');
   const rt=++S.rt;let h='';
-  try{h=await SEC[S.sub]()}catch(e){h=`<div class="empty">No se pudo cargar: ${esc(e.message)}</div>`}
+  try{h=await SEC[S.sub]()}catch(e){h=`<div class="empty">${t('err.load',{e:e.message})}</div>`}
   if(rt===S.rt&&S.view==='ajustes')$('#sc').innerHTML=h;
 }
-const userTags=u=>{const t=[];if(u.max_streams)t.push(`<span class="tg c">máx. ${+u.max_streams} streams</span>`);if(u.expires_at){const ex=u.expires_at<=now();t.push(`<span class="tg ${ex?'w':'g'}">${ex?'caducada':'caduca'} ${esc(fmtD(u.expires_at))}</span>`)}if(u.groups&&u.groups.length)t.push(`<span class="tg g">${u.groups.length} grupo${u.groups.length>1?'s':''}</span>`);return t.length?' '+t.join(' '):''};
+const userTags=u=>{const t=[];if(u.max_streams)t.push(`<span class="tg c">${th('user.maxstreams',{n:+u.max_streams})}</span>`);if(u.expires_at){const ex=u.expires_at<=now();t.push(`<span class="tg ${ex?'w':'g'}">${ex?th('user.expired',{d:fmtD(u.expires_at)}):th('user.expires',{d:fmtD(u.expires_at)})}</span>`)}if(u.groups&&u.groups.length)t.push(`<span class="tg g">${th('user.groups',{n:u.groups.length})}</span>`);return t.length?' '+t.join(' '):''};
 function liveHtml(){
   const ss=S.sessions||[];
-  if(!ss.length)return '<div class="empty">Nadie está viendo nada ahora mismo.</div>';
+  if(!ss.length)return `<div class="empty">${t('live.nobody')}</div>`;
   return ss.map(s=>{const c=chById(s.channel),ws=s.watchers||[],extra=Math.max(0,(s.viewers||0)-ws.length);
-    return `<div style="margin-top:14px"><b>${esc(c?c.name:'Canal '+s.channel)}</b> <span class="tg c">${esc(s.kind)}</span> <span class="tg g">${esc(s.format)}</span> <small style="color:var(--mu)">${+s.viewers} espectador${s.viewers==1?'':'es'} · ${fmtBr(s.bitrate_bps||0)} · ${fmtB(s.bytes)} desde ${esc(fmtT(s.started))}</small></div>
-    <div class="tblw"><table class="tbl"><tr><th>Usuario</th><th>IP</th><th>Cliente</th><th>Desde</th><th>Enviado</th><th>Bitrate</th></tr>${ws.map(w=>`<tr><td>${esc(w.user)}<br><small style="color:var(--mu)">${esc(w.via)}${w.kind==='timeshift'?' · timeshift':''}</small></td><td>${esc(w.ip)}</td><td>${esc(w.client||'—')}</td><td>${esc(fmtT(w.since))}</td><td>${fmtB(w.bytes)}</td><td>${fmtBr(w.bitrate_bps)}</td></tr>`).join('')}${extra?`<tr><td colspan="6"><small style="color:var(--mu)">+${extra} sin identificar (grabaciones u otros procesos internos)</small></td></tr>`:''}</table></div>`}).join('')}
-const topHtml=(t,l)=>`<b>${t}</b>`+(l.length?l.map(i=>`<div class="item"><div class="l"><b>${esc(i.name)}</b><small>${+i.sessions} visualización${i.sessions==1?'':'es'} · ${fmtB(i.bytes)}</small></div><div class="acts">${fmtDur(i.seconds)}</div></div>`).join(''):'<div class="empty" style="padding:14px">Sin datos todavía.</div>');
-const histHtml=rows=>rows.length?`<div class="tblw"><table class="tbl"><tr><th>Fin</th><th>Usuario</th><th>Canal</th><th>IP</th><th>Cliente</th><th>Duración</th><th>Datos</th></tr>${rows.map(r=>`<tr><td>${esc(fmtDT(r.ended_at))}</td><td>${esc(r.user)}</td><td>${esc(r.channel)}${r.kind==='live'?'':` <span class="tg g">${esc(r.kind)}</span>`}</td><td>${esc(r.ip)}</td><td>${esc(r.client||'—')}</td><td>${fmtDur(r.ended_at-r.started_at)}</td><td>${fmtB(r.bytes)}</td></tr>`).join('')}</table></div>`:'<div class="empty">Sin visualizaciones que mostrar.</div>';
+    return `<div style="margin-top:14px"><b>${c?esc(c.name):t('live.chan',{id:s.channel})}</b> <span class="tg c">${esc(s.kind)}</span> <span class="tg g">${esc(s.format)}</span> <small style="color:var(--mu)">${t('status.viewers',{n:+s.viewers})} · ${fmtBr(s.bitrate_bps||0)} · ${fmtB(s.bytes)} ${t('live.since',{time:fmtT(s.started)})}</small></div>
+    <div class="tblw"><table class="tbl"><tr><th>${t('th.user')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.since')}</th><th>${t('th.sent')}</th><th>${t('th.bitrate')}</th></tr>${ws.map(w=>`<tr><td>${esc(w.user)}<br><small style="color:var(--mu)">${esc(w.via)}${w.kind==='timeshift'?' · '+t('tag.timeshift'):''}</small></td><td>${esc(w.ip)}</td><td>${esc(w.client||'—')}</td><td>${esc(fmtT(w.since))}</td><td>${fmtB(w.bytes)}</td><td>${fmtBr(w.bitrate_bps)}</td></tr>`).join('')}${extra?`<tr><td colspan="6"><small style="color:var(--mu)">${t('live.unident',{n:extra})}</small></td></tr>`:''}</table></div>`}).join('')}
+const topHtml=(t,l)=>`<b>${t}</b>`+(l.length?l.map(i=>`<div class="item"><div class="l"><b>${esc(i.name)}</b><small>${th('top.views',{n:+i.sessions})} · ${fmtB(i.bytes)}</small></div><div class="acts">${fmtDur(i.seconds)}</div></div>`).join(''):`<div class="empty" style="padding:14px">${th('top.nodata')}</div>`);
+const histHtml=rows=>rows.length?`<div class="tblw"><table class="tbl"><tr><th>${t('th.end')}</th><th>${t('th.user')}</th><th>${t('th.channel')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.duration')}</th><th>${t('th.data')}</th></tr>${rows.map(r=>`<tr><td>${esc(fmtDT(r.ended_at))}</td><td>${esc(r.user)}</td><td>${esc(r.channel)}${r.kind==='live'?'':` <span class="tg g">${esc(r.kind)}</span>`}</td><td>${esc(r.ip)}</td><td>${esc(r.client||'—')}</td><td>${fmtDur(r.ended_at-r.started_at)}</td><td>${fmtB(r.bytes)}</td></tr>`).join('')}</table></div>`:`<div class="empty">${t('hist.none')}</div>`;
 const histUrl=()=>{const p=new URLSearchParams({limit:'200'});if(S.hq.user)p.set('user',S.hq.user);if(S.hq.channel)p.set('channel',S.hq.channel);return '/api/history?'+p};
 const SEC={
 async estadisticas(){
   const [,top,rows]=await Promise.all([loadLive(),jget('/api/history/top'),jget(histUrl())]);
-  return `<div class="card"><h3>${ic('gauge')}En directo</h3><p class="d">Quién está viendo cada canal ahora; se actualiza solo. La IP es la que ve el servidor: detrás de un proxy inverso será la del proxy.</p><div id="st-live">${liveHtml()}</div></div>
-  <div class="card"><h3>${ic('clock')}Lo más visto, últimos 7 días</h3><div class="two"><div>${topHtml('Canales',top.channels)}</div><div>${topHtml('Usuarios',top.users)}</div></div></div>
-  <div class="card"><h3>${ic('list')}Historial</h3><p class="d">Se conservan 30 días y hasta 50 000 visualizaciones.</p>
-  <div class="two"><div><label class="f">Usuario</label><input class="in" id="hq-u" value="${esc(S.hq.user)}"></div><div><label class="f">Canal (nombre o id)</label><input class="in" id="hq-c" value="${esc(S.hq.channel)}"></div></div>
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="histq">Filtrar</button></div>
+  return `<div class="card"><h3>${ic('gauge')}${t('st.live.title')}</h3><p class="d">${t('st.live.d')}</p><div id="st-live">${liveHtml()}</div></div>
+  <div class="card"><h3>${ic('clock')}${t('st.top')}</h3><div class="two"><div>${topHtml(tx('nav.channels'),top.channels)}</div><div>${topHtml(tx('sub.users'),top.users)}</div></div></div>
+  <div class="card"><h3>${ic('list')}${t('st.hist')}</h3><p class="d">${t('st.hist.d')}</p>
+  <div class="two"><div><label class="f">${t('th.user')}</label><input class="in" id="hq-u" value="${esc(S.hq.user)}"></div><div><label class="f">${t('st.f.chan')}</label><input class="in" id="hq-c" value="${esc(S.hq.channel)}"></div></div>
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="histq">${t('btn.filter')}</button></div>
   <div id="st-hist">${histHtml(rows)}</div></div>`},
 async cuenta(){
   const t=S.me.api_token,o=location.origin;
   const xt=await jget('/api/xtream').catch(()=>null);
-  return `<div class="card"><h3>${ic('users')}Mi cuenta</h3><p class="d">Sesión iniciada como <b>${esc(S.me.username)}</b> (${S.me.admin?'administrador':'usuario'}).</p>
-  ${row('Contraseña','Mínimo 6 caracteres.',`<button class="btn" data-act="pwmodal">Cambiar contraseña</button>`)}
-  ${row('Token personal','Va dentro de las direcciones de abajo. Regenerarlo invalida las que ya hayas copiado.',`<button class="btn" data-act="tokregen">Regenerar</button>`)}</div>
-  <div class="card"><h3>${ic('list')}Direcciones para tus reproductores</h3><p class="d">Para VLC, Plex, Jellyfin o cualquier aplicación de listas IPTV. Añade <code>&amp;group=Cine,Noticias</code> a la lista para filtrar por grupo.</p>
-  ${row('Lista M3U','',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row('Guía XMLTV','',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row('HDHomeRun (con token)','Para Jellyfin/Emby. Plex tiene su apartado.',fieldCopy(`${o}/hdhr/${t}`,300))}${xt&&xt.enabled?row('Xtream Codes','Servidor para TiviMate, IPTV Smarters y similares; usuario y contraseña, los de tu cuenta.',fieldCopy(o,300)):''}</div>`},
+  return `<div class="card"><h3>${ic('users')}${th('sub.account')}</h3><p class="d">${th('acct.signed',{u:S.me.username,r:S.me.admin?tx('role.admin_lc'):tx('role.user_lc')})}</p>
+  ${row(th('f.pass'),th('acct.pw.sub'),`<button class="btn" data-act="pwmodal">${th('acct.pw.btn')}</button>`)}
+  ${row(th('acct.tok'),th('acct.tok.sub'),`<button class="btn" data-act="tokregen">${th('btn.regen')}</button>`)}
+  ${row(th('acct.lang'),th('acct.lang.sub'),`<select class="in" data-lang-sel style="width:auto">${langOpts()}</select>`)}</div>
+  <div class="card"><h3>${ic('list')}${th('acct.urls')}</h3><p class="d">${th('acct.urls.d')}</p>
+  ${row(th('acct.m3u'),'',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row(th('acct.xmltv'),'',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row(th('acct.hdhr'),th('acct.hdhr.sub'),fieldCopy(`${o}/hdhr/${t}`,300))}${xt&&xt.enabled?row(th('sub.xtream'),th('acct.xt.sub'),fieldCopy(o,300)):''}</div>`},
 async listas(){
   S.accs=await jget('/api/accounts');
-  return `<div class="card"><h3>${ic('list')}Listas M3U</h3><p class="d">Las listas de canales. Al refrescarlas se conservan tus ediciones (nombres, grupos, orden…).</p>
-  ${S.accs.map(a=>`<div class="item"><div class="l"><b>${esc(a.name)}</b><small>${a.channels} canales · ${a.url?esc(a.url):'texto pegado'} · ${a.last_refresh?'actualizada '+fmtDT(a.last_refresh):'nunca'}${a.refresh_hours?` · cada ${a.refresh_hours} h`:''} · ${a.max_streams?`${a.in_use}/${a.max_streams} en uso`:`${a.in_use} en uso, sin límite`}${a.user_agent?' · User-Agent propio':''}</small></div>
-    <div class="acts"><button class="btn sm" data-act="accedit" data-id="${a.id}">${ic('edit')}Ajustes</button>${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}Refrescar</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}Actualizar texto</button>`}<button class="btn sm" data-act="accrules" data-id="${a.id}" data-n="${esc(a.name)}">${ic('list')}Reglas</button><button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay listas.</div>'}</div>
-  <div class="card"><h3>${ic('plus')}Añadir una lista</h3>
-  <label class="f">Nombre</label><input class="in" id="an" placeholder="Mi lista">
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axt" data-act="axtmode"> Es un proveedor Xtream Codes (servidor, usuario y contraseña)</label>
-  <div id="axt-box" style="display:none"><label class="f">Servidor (http://dirección:puerto)</label><input class="in" id="axs" placeholder="http://proveedor.ejemplo:8080" autocomplete="off">
-  <div class="two"><div><label class="f">Usuario</label><input class="in" id="axu" autocomplete="off"></div><div><label class="f">Contraseña</label><input class="in" id="axp" type="password" autocomplete="new-password"></div></div>
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axe" checked> Añadir también su guía XMLTV como fuente de EPG</label>
-  <p class="d">Se guarda como una lista normal con la dirección de descarga del proveedor. Si su servidor responde, el máximo de streams se rellena con las conexiones que te concede (salvo que pongas uno abajo).</p></div>
-  <div id="am3u-box"><label class="f">URL de la lista (.m3u)</label><input class="in" id="au" placeholder="http://…">
-  <label class="f">…o pega aquí el contenido del M3U</label><textarea class="in" id="at"></textarea></div>
-  <label class="f">Refrescar cada (horas, 0 = manual; solo con URL)</label><input class="in" id="ah" type="number" min="0" value="0" style="max-width:120px">
-  <label class="f">Máximo de streams simultáneos de esta lista (0 = sin límite)</label><input class="in" id="am" type="number" min="0" max="1000" value="0" style="max-width:120px">
-  <label class="f">User-Agent (vacío = el de navegador por defecto)</label><input class="in" id="aua" maxlength="256" placeholder="VLC/3.0.20 LibVLC/3.0.20">
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="accadd">${ic('plus')}Añadir</button></div></div>
-  <div class="card"><h3>${ic('fork')}Canales duplicados</h3><p class="d">Une como fuentes alternativas los canales con el mismo nombre (sin HD/SD ni mayúsculas), por ejemplo de dos listas. Si la principal falla, se prueba la siguiente. Se deshace canal a canal.</p>
-  <button class="btn" data-act="merge">Fusionar duplicados</button></div>`},
+  return `<div class="card"><h3>${ic('list')}${t('sub.lists')}</h3><p class="d">${t('lists.d')}</p>
+  ${S.accs.map(a=>`<div class="item"><div class="l"><b>${esc(a.name)}</b><small>${t('n.channels',{n:a.channels})} · ${a.url?esc(a.url):t('acc.pasted')} · ${a.last_refresh?t('acc.updated',{d:fmtDT(a.last_refresh)}):t('acc.never')}${a.refresh_hours?` · ${t('acc.every',{n:a.refresh_hours})}`:''} · ${a.max_streams?t('acc.inuse',{a:a.in_use,m:a.max_streams}):t('acc.inuse0',{a:a.in_use})}${a.user_agent?' · '+t('acc.ua'):''}</small></div>
+    <div class="acts"><button class="btn sm" data-act="accedit" data-id="${a.id}">${ic('edit')}${t('nav.settings')}</button>${a.url?`<button class="btn sm" data-act="accref" data-id="${a.id}">${ic('refresh')}${t('btn.refresh')}</button>`:`<button class="btn sm" data-act="acctext" data-id="${a.id}">${ic('edit')}${t('acc.updtext')}</button>`}<button class="btn sm" data-act="accrules" data-id="${a.id}" data-n="${esc(a.name)}">${ic('list')}${t('btn.rules')}</button><button class="btn sm bad" data-act="accdel" data-id="${a.id}" data-n="${esc(a.name)}">${ic('trash')}</button></div></div>`).join('')||`<div class="empty">${t('acc.none')}</div>`}</div>
+  <div class="card"><h3>${ic('plus')}${t('acc.add')}</h3>
+  <label class="f">${t('f.name')}</label><input class="in" id="an" placeholder="${ta('acc.name.ph')}">
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axt" data-act="axtmode"> ${t('acc.xt')}</label>
+  <div id="axt-box" style="display:none"><label class="f">${t('acc.xt.server')}</label><input class="in" id="axs" placeholder="${ta('acc.xt.server.ph')}" autocomplete="off">
+  <div class="two"><div><label class="f">${t('f.user')}</label><input class="in" id="axu" autocomplete="off"></div><div><label class="f">${t('f.pass')}</label><input class="in" id="axp" type="password" autocomplete="new-password"></div></div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="axe" checked> ${t('acc.xt.epg')}</label>
+  <p class="d">${t('acc.xt.d')}</p></div>
+  <div id="am3u-box"><label class="f">${t('acc.url')}</label><input class="in" id="au" placeholder="http://…">
+  <label class="f">${t('acc.paste')}</label><textarea class="in" id="at"></textarea></div>
+  <label class="f">${t('acc.hours')}</label><input class="in" id="ah" type="number" min="0" value="0" style="max-width:120px">
+  <label class="f">${t('acc.max')}</label><input class="in" id="am" type="number" min="0" max="1000" value="0" style="max-width:120px">
+  <label class="f">${t('acc.ua.label')}</label><input class="in" id="aua" maxlength="256" placeholder="VLC/3.0.20 LibVLC/3.0.20">
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="accadd">${ic('plus')}${t('btn.add')}</button></div></div>
+  <div class="card"><h3>${ic('fork')}${t('dup.title')}</h3><p class="d">${t('dup.d')}</p>
+  <button class="btn" data-act="merge">${t('dup.btn')}</button></div>`},
 async epg(){
   S.epgs=await jget('/api/epg/sources');
-  return `<div class="card"><h3>${ic('cal')}Guías (XMLTV)</h3><p class="d">Programación de los canales. Los canales se enlazan solos por su <code>tvg-id</code> o por el nombre.</p>
-  ${S.epgs.map(e=>`<div class="item"><div class="l"><b>${esc(e.name)}</b><small>${e.programmes} programas · ${e.url?esc(e.url):'texto'} · ${e.last_refresh?'actualizada '+fmtDT(e.last_refresh):'nunca'}${e.refresh_hours?` · cada ${e.refresh_hours} h`:''}</small></div>
-   <div class="acts">${e.url?`<button class="btn sm" data-act="epgref" data-id="${e.id}">${ic('refresh')}Refrescar</button>`:''}<button class="btn sm bad" data-act="epgdel" data-id="${e.id}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay guías.</div>'}</div>
-  <div class="card"><h3>${ic('plus')}Añadir una guía</h3>
-  <label class="f">Nombre</label><input class="in" id="en" placeholder="Mi guía">
-  <label class="f">URL del XMLTV (.xml o .xml.gz)</label><input class="in" id="eu" placeholder="https://…">
-  <label class="f">Refrescar cada (horas)</label><input class="in" id="eh" type="number" min="0" value="12" style="max-width:120px">
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="epgadd">${ic('plus')}Añadir</button></div></div>
-  <div class="card"><h3>${ic('fork')}Enlazar canales con la guía</h3><p class="d">Busca por nombre los canales que aún no tienen guía. Respeta lo que hayas asignado a mano.</p><button class="btn" data-act="automap">Enlazar canales</button><div id="amres" class="sub3" style="margin-top:12px"></div></div>`},
+  return `<div class="card"><h3>${ic('cal')}${t('epg.title')}</h3><p class="d">${t('epg.d')}</p>
+  ${S.epgs.map(e=>`<div class="item"><div class="l"><b>${esc(e.name)}</b><small>${t('n.programs',{n:e.programmes})} · ${e.url?esc(e.url):t('epg.text')} · ${e.last_refresh?t('acc.updated',{d:fmtDT(e.last_refresh)}):t('acc.never')}${e.refresh_hours?` · ${t('acc.every',{n:e.refresh_hours})}`:''}</small></div>
+   <div class="acts">${e.url?`<button class="btn sm" data-act="epgref" data-id="${e.id}">${ic('refresh')}${t('btn.refresh')}</button>`:''}<button class="btn sm bad" data-act="epgdel" data-id="${e.id}">${ic('trash')}</button></div></div>`).join('')||`<div class="empty">${t('epg.none')}</div>`}</div>
+  <div class="card"><h3>${ic('plus')}${t('epg.add')}</h3>
+  <label class="f">${t('f.name')}</label><input class="in" id="en" placeholder="${ta('epg.name.ph')}">
+  <label class="f">${t('epg.url')}</label><input class="in" id="eu" placeholder="https://…">
+  <label class="f">${t('epg.hours')}</label><input class="in" id="eh" type="number" min="0" value="12" style="max-width:120px">
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="epgadd">${ic('plus')}${t('btn.add')}</button></div></div>
+  <div class="card"><h3>${ic('fork')}${t('epg.map.title')}</h3><p class="d">${t('epg.map.d')}</p><button class="btn" data-act="automap">${t('epg.map.btn')}</button><div id="amres" class="sub3" style="margin-top:12px"></div></div>`},
 async grupos(){
   await loadGroups();const rg=await jget('/api/groups/ranges'),rm=Object.fromEntries(rg.map(r=>[r.group,r.start]));
-  return `<div class="card"><h3>${ic('tv')}Grupos</h3><p class="d">Activa o desactiva grupos enteros. Un grupo desactivado deja de salir en las listas y guías, y los canales nuevos que lleguen en él también nacen desactivados.</p>
-  <div class="chips" style="margin:0">${S.groups.map(g=>{const on=g.enabled==g.total,off=g.enabled==0;return `<span class="chip ${on?'on':''} ${off?'off':''}" data-act="gtoggle" data-g="${esc(g.name)}" data-on="${on?0:1}" title="${on?'Pulsa para desactivar todo el grupo':'Pulsa para activar todo el grupo'}">${on?'✓':off?'✗':'◐'} ${esc(g.name||'Sin grupo')}<small>${g.enabled}/${g.total}</small></span>`}).join('')}</div></div>
-  <div class="card"><h3>${ic('list')}Numeración por grupos</h3><p class="d">Da un número inicial a cada grupo y pulsa «Renumerar»: los canales de cada grupo reciben números consecutivos desde ese inicio, en el orden actual de la lista. Si dos rangos (o un canal con número propio de otro grupo) chocaran, no se cambia nada y se te dice cuáles. Es el número que ven Plex (HDHomeRun) y las listas M3U.</p>
-  ${S.groups.map((g,i)=>row(esc(g.name||'Sin grupo'),`${g.total} canales`,`<input class="in" id="gr-${i}" type="number" min="1" max="1000000" value="${rm[g.name]??''}" placeholder="sin rango" style="width:130px"><button class="btn sm" data-act="grsave" data-g="${esc(g.name)}" data-i="${i}">Guardar</button>`)).join('')}
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="grrenum">Renumerar canales</button></div></div>`},
+  return `<div class="card"><h3>${ic('tv')}${t('sub.groups')}</h3><p class="d">${t('grp.d')}</p>
+  <div class="chips" style="margin:0">${S.groups.map(g=>{const on=g.enabled==g.total,off=g.enabled==0;return `<span class="chip ${on?'on':''} ${off?'off':''}" data-act="gtoggle" data-g="${esc(g.name)}" data-on="${on?0:1}" title="${on?ta('grp.off'):ta('grp.on')}">${on?'✓':off?'✗':'◐'} ${esc(g.name||tx('group.none'))}<small>${g.enabled}/${g.total}</small></span>`}).join('')}</div></div>
+  <div class="card"><h3>${ic('list')}${t('grp.num.title')}</h3><p class="d">${t('grp.num.d')}</p>
+  ${S.groups.map((g,i)=>row(esc(g.name||tx('group.none')),t('n.channels',{n:g.total}),`<input class="in" id="gr-${i}" type="number" min="1" max="1000000" value="${rm[g.name]??''}" placeholder="${ta('grp.norange')}" style="width:130px"><button class="btn sm" data-act="grsave" data-g="${esc(g.name)}" data-i="${i}">${t('btn.save')}</button>`)).join('')}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="grrenum">${t('grp.renum')}</button></div></div>`},
 async plex(){
   const h=S.hd=await jget('/api/hdhr');let xml='';
   if(h.open){try{const l=await (await fetch('/lineup.json')).json();const m=(l[0]?.URL||'').match(/token=([0-9a-f]+)/);if(m)xml=`${location.origin}/xmltv.xml?token=${m[1]}`}catch{}}
   const host=new URL(h.address).hostname;
-  return `<div class="card"><h3>${ic('radio')}Plex / HDHomeRun</h3><p class="d">Jineterr se anuncia en tu red como un sintonizador, así que Plex lo encuentra solo y puede ver tus canales.</p>
-  ${row('Anunciar como sintonizador','Sin contraseña, solo dentro de tu red local.',`<div class="sw ${h.open?'on':''}" data-act="hdtoggle" data-on="${h.open?0:1}"></div>`)}
-  ${row('Estado','Lo que ven los dispositivos de tu red.',`<div class="sts"><span class="st"><span class="dot ${h.open?'':'off'}"></span>${h.open?'Visible':'Apagado'}</span><span class="st"><span class="dot ${h.udp_discovery?'':'off'}"></span>UDP 65001</span><span class="st">ID ${esc(h.device_id)}</span></div>`)}
-  ${row('Tipo de fuente','Lo que se declara a Plex. «Antena» usa su guía por país y código postal.',`<div class="seg"><span class="${h.source!=='Cable'?'on':''}" data-act="hdsrc" data-s="Antenna">Antena</span><span class="${h.source==='Cable'?'on':''}" data-act="hdsrc" data-s="Cable">Cable</span></div>`)}
-  ${h.open?row('Dirección manual','Si Plex no lo encuentra solo (puerto 80, o 9192 si no lo has abierto).',fieldCopy(host,200)):''}
-  ${h.open&&xml?row('Guía XMLTV para Plex','Pégala donde Plex pide la guía. Solo sirve para ver canales y leer la guía.',fieldCopy(xml,320)):''}
-  ${row('Token de streams','Regenerarlo obliga a volver a añadir el sintonizador en Plex.',`<button class="btn" data-act="hdregen">Regenerar</button>`)}
-  <div class="warn">${ic('alert')}<div>Mientras esté activado, cualquiera de tu red puede ver los canales sin contraseña. Desactívalo si algún día expones el puerto fuera de casa. Para el descubrimiento automático el contenedor necesita <code>--network host</code>.</div></div></div>`},
+  return `<div class="card"><h3>${ic('radio')}${t('sub.plex')}</h3><p class="d">${t('plex.d')}</p>
+  ${row(t('plex.adv'),t('plex.adv.sub'),`<div class="sw ${h.open?'on':''}" data-act="hdtoggle" data-on="${h.open?0:1}"></div>`)}
+  ${row(t('plex.state'),t('plex.state.sub'),`<div class="sts"><span class="st"><span class="dot ${h.open?'':'off'}"></span>${h.open?t('plex.visible'):t('plex.off')}</span><span class="st"><span class="dot ${h.udp_discovery?'':'off'}"></span>UDP 65001</span><span class="st">ID ${esc(h.device_id)}</span></div>`)}
+  ${row(t('plex.src'),t('plex.src.sub'),`<div class="seg"><span class="${h.source!=='Cable'?'on':''}" data-act="hdsrc" data-s="Antenna">${t('plex.antenna')}</span><span class="${h.source==='Cable'?'on':''}" data-act="hdsrc" data-s="Cable">${t('plex.cable')}</span></div>`)}
+  ${h.open?row(t('plex.addr'),t('plex.addr.sub'),fieldCopy(host,200)):''}
+  ${h.open&&xml?row(t('plex.xml'),t('plex.xml.sub'),fieldCopy(xml,320)):''}
+  ${row(t('plex.tok'),t('plex.tok.sub'),`<button class="btn" data-act="hdregen">${t('btn.regen')}</button>`)}
+  <div class="warn">${ic('alert')}<div>${t('plex.warn')}</div></div></div>`},
 async xtream(){
   const x=await jget('/api/xtream');
-  return `<div class="card"><h3>${ic('radio')}Xtream Codes</h3><p class="d">Permite entrar desde aplicaciones como TiviMate o IPTV Smarters con la dirección del servidor, tu usuario y tu contraseña de Jineterr. Solo TV en directo (sin películas ni series).</p>
-  ${row('Activar Xtream Codes','Apagado por defecto: este protocolo pone la contraseña dentro de las direcciones de los canales, así que puede acabar en historiales y registros de proxys. Si el servidor sale de tu red, úsalo con HTTPS.',`<div class="sw ${x.enabled?'on':''}" data-act="xttoggle" data-on="${x.enabled?0:1}"></div>`)}
-  ${x.enabled?row('Servidor','La dirección que se escribe en la aplicación.',fieldCopy(x.server,260))+row('Usuario y contraseña','Los de tu cuenta de Jineterr; cada usuario entra con los suyos y con sus límites.',`<b>${esc(x.username)}</b>`)+row('Formato','Solo MPEG-TS (.ts). No hay HLS (.m3u8).','<b>ts</b>')+`<div class="warn">${ic('alert')}<div>Las cuentas caducadas no entran. Los fallos de contraseña se frenan igual que en el acceso a la web.</div></div>`:''}</div>`},
+  return `<div class="card"><h3>${ic('radio')}${t('sub.xtream')}</h3><p class="d">${t('xt.d')}</p>
+  ${row(t('xt.on'),t('xt.on.sub'),`<div class="sw ${x.enabled?'on':''}" data-act="xttoggle" data-on="${x.enabled?0:1}"></div>`)}
+  ${x.enabled?row(t('xt.server'),t('xt.server.sub'),fieldCopy(x.server,260))+row(t('xt.cred'),t('xt.cred.sub'),`<b>${esc(x.username)}</b>`)+row(t('xt.fmt'),t('xt.fmt.sub'),'<b>ts</b>')+`<div class="warn">${ic('alert')}<div>${t('xt.warn')}</div></div>`:''}</div>`},
 async usuarios(){
   const us=await jget('/api/users');
-  return `<div class="card"><h3>${ic('users')}Usuarios</h3><p class="d">Los usuarios normales ven y reproducen; solo los administradores editan.</p>
-  ${us.map(u=>`<div class="item"><div class="l"><b>${esc(u.username)}${u.admin?' <span class="tg v">admin</span>':''}${userTags(u)}</b></div><div class="acts"><button class="btn sm" data-act="userlim" data-id="${u.id}" data-n="${esc(u.username)}">${ic('gauge')}Límites</button><button class="btn sm" data-act="userpw" data-id="${u.id}" data-n="${esc(u.username)}">${ic('key')}Contraseña</button>${u.id==S.me.id?'':`<button class="btn sm bad" data-act="userdel" data-id="${u.id}" data-n="${esc(u.username)}">${ic('trash')}</button>`}</div></div>`).join('')}</div>
-  <div class="card"><h3>${ic('plus')}Nuevo usuario</h3>
-  <div class="two"><div><label class="f">Usuario</label><input class="in" id="nu" autocomplete="off"></div><div><label class="f">Contraseña (mín. 6)</label><input class="in" id="np" type="password" autocomplete="new-password"></div></div>
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="na"> Administrador</label>
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="useradd">${ic('plus')}Crear</button></div></div>`},
+  return `<div class="card"><h3>${ic('users')}${t('sub.users')}</h3><p class="d">${t('usr.d')}</p>
+  ${us.map(u=>`<div class="item"><div class="l"><b>${esc(u.username)}${u.admin?` <span class="tg v">${t('tag.admin')}</span>`:''}${userTags(u)}</b></div><div class="acts"><button class="btn sm" data-act="userlim" data-id="${u.id}" data-n="${esc(u.username)}">${ic('gauge')}${t('btn.limits')}</button><button class="btn sm" data-act="userpw" data-id="${u.id}" data-n="${esc(u.username)}">${ic('key')}${t('f.pass')}</button>${u.id==S.me.id?'':`<button class="btn sm bad" data-act="userdel" data-id="${u.id}" data-n="${esc(u.username)}">${ic('trash')}</button>`}</div></div>`).join('')}</div>
+  <div class="card"><h3>${ic('plus')}${t('usr.new')}</h3>
+  <div class="two"><div><label class="f">${t('f.user')}</label><input class="in" id="nu" autocomplete="off"></div><div><label class="f">${t('usr.pw6')}</label><input class="in" id="np" type="password" autocomplete="new-password"></div></div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="na"> ${t('role.admin')}</label>
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="useradd">${ic('plus')}${t('btn.create')}</button></div></div>`},
 async limites(){
   await loadCfg();const c=S.cfg;
-  return `<div class="card"><h3>${ic('gauge')}Límites</h3><p class="d">Protege el equipo si hay muchos canales abiertos a la vez. Cuenta un stream por canal y formato en uso (los espectadores del mismo canal comparten uno) más cada catch-up, grabación o timeshift en navegador. Los que ya están viendo no se cortan; las grabaciones programadas también cuentan.</p>
-  ${row('Máximo de streams simultáneos','0 = sin límite',`<input class="in" id="lim" type="number" min="0" max="1000" value="${c.max_streams}" style="width:100px"><button class="btn pri" data-act="limsave">Guardar</button>`)}
-  ${row('En uso ahora','',`<b>${c.active_streams}</b>`)}
-  ${row('Redirigir al origen los canales sin ClearKey','El reproductor va directo a la URL del proveedor. Se pierde la conexión compartida, el failover entre fuentes, el límite de streams y el timeshift.',`<div class="sw ${c.direct_play?'on':''}" data-act="dpset" data-on="${c.direct_play?0:1}"></div>`)}</div>`},
+  return `<div class="card"><h3>${ic('gauge')}${t('sub.limits')}</h3><p class="d">${t('lim.d')}</p>
+  ${row(t('lim.max'),t('lim.max.sub'),`<input class="in" id="lim" type="number" min="0" max="1000" value="${c.max_streams}" style="width:100px"><button class="btn pri" data-act="limsave">${t('btn.save')}</button>`)}
+  ${row(t('lim.inuse'),'',`<b>${c.active_streams}</b>`)}
+  ${row(t('lim.direct'),t('lim.direct.sub'),`<div class="sw ${c.direct_play?'on':''}" data-act="dpset" data-on="${c.direct_play?0:1}"></div>`)}</div>`},
 async version(){
   const f=S.updForce;S.updForce=0;
   const v=await jget('/api/update'+(f?'?force=true':''));
-  const st=v.error?`<span class="st"><span class="dot off"></span>No se pudo comprobar: ${esc(v.error)}</span>`:v.available?`<span class="st"><span class="dot"></span>Disponible la ${esc(v.latest)}</span>`:`<span class="st"><span class="dot"></span>Estás al día</span>`;
-  return `<div class="card"><h3>${ic('refresh')}Actualización</h3><p class="d">Jineterr consulta la última versión publicada en su repositorio de GitHub. Al actualizar descarga el binario nuevo, comprueba su suma SHA-256, guarda antes una copia de seguridad y se reinicia solo.</p>
-  ${row('Versión instalada','',`<b>${esc(v.current)}</b>`)}
-  ${row('Última publicada',v.url?`<a href="${esc(v.url)}" target="_blank" rel="noopener">Ver novedades</a>`:'',`<div class="sts">${st}</div>`)}
-  <div class="mf" style="justify-content:flex-start"><button class="btn" data-act="updcheck">${ic('refresh')}Comprobar ahora</button>${v.available&&v.installable?`<button class="btn pri" data-act="updo" data-v="${esc(v.latest)}">Actualizar a la ${esc(v.latest)}</button>`:''}</div>
-  ${v.available&&!v.installable?`<div class="warn">${ic('alert')}<div>Esa versión no publica un binario para este equipo: actualiza la imagen o compila desde el código.</div></div>`:''}
-  <div class="warn">${ic('alert')}<div>Los streams y las grabaciones en curso se cortan unos segundos durante el reinicio. En Docker el binario nuevo vive dentro del contenedor: si lo recreas, vuelve la versión de la imagen.</div></div></div>`},
+  const st=v.error?`<span class="st"><span class="dot off"></span>${t('upd.err',{e:v.error})}</span>`:v.available?`<span class="st"><span class="dot"></span>${t('upd.avail',{v:v.latest})}</span>`:`<span class="st"><span class="dot"></span>${t('upd.uptodate')}</span>`;
+  return `<div class="card"><h3>${ic('refresh')}${t('sub.update')}</h3><p class="d">${t('upd.d')}</p>
+  ${row(t('upd.cur'),'',`<b>${esc(v.current)}</b>`)}
+  ${row(t('upd.last'),v.url?`<a href="${esc(v.url)}" target="_blank" rel="noopener">${t('upd.notes')}</a>`:'',`<div class="sts">${st}</div>`)}
+  <div class="mf" style="justify-content:flex-start"><button class="btn" data-act="updcheck">${ic('refresh')}${t('upd.check')}</button>${v.available&&v.installable?`<button class="btn pri" data-act="updo" data-v="${esc(v.latest)}">${t('upd.do',{v:v.latest})}</button>`:''}</div>
+  ${v.available&&!v.installable?`<div class="warn">${ic('alert')}<div>${t('upd.nobin')}</div></div>`:''}
+  <div class="warn">${ic('alert')}<div>${t('upd.warn')}</div></div></div>`},
 async webhooks(){
   const d=await jget('/api/webhooks');S.whs=d.webhooks;S.whEv=d.events;
-  return `<div class="card"><h3>${ic('radio')}Webhooks</h3><p class="d">Avisos de eventos (reproducciones, grabaciones, refrescos de listas y guías, fallos de fuente, actualizaciones…) a servicios como Home Assistant, ntfy o n8n. Cada aviso es un POST JSON a la URL; con un secreto se firma con HMAC-SHA256 en la cabecera <code>X-Jineterr-Signature</code>. Se permiten direcciones de tu red local. Los avisos nunca llevan URL de origen, contraseñas ni claves.${d.dropped?` <b>${+d.dropped}</b> avisos descartados por cola llena desde el arranque.`:''}</p>
-  ${d.webhooks.map(w=>`<div class="item"><div class="l"><b>${esc(w.name)}${w.enabled?'':' <span class="tg g">pausado</span>'}${w.has_secret?' <span class="tg c">firmado</span>':''}</b><small>${esc(w.url)} · ${w.events.includes('*')?'todos los eventos':w.events.map(esc).join(', ')} · ${whState(w)}</small></div>
-   <div class="acts"><button class="btn sm" data-act="whtest" data-id="${w.id}">${ic('play')}Probar</button><button class="btn sm" data-act="whedit" data-id="${w.id}">${ic('edit')}Editar</button><button class="btn sm bad" data-act="whdel" data-id="${w.id}" data-n="${esc(w.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay webhooks.</div>'}
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="whnew">${ic('plus')}Añadir webhook</button></div></div>`},
+  return `<div class="card"><h3>${ic('radio')}${t('sub.webhooks')}</h3><p class="d">${t('wh.d')}${d.dropped?' '+t('wh.dropped',{n:+d.dropped}):''}</p>
+  ${d.webhooks.map(w=>`<div class="item"><div class="l"><b>${esc(w.name)}${w.enabled?'':` <span class="tg g">${t('wh.paused')}</span>`}${w.has_secret?` <span class="tg c">${t('wh.signed')}</span>`:''}</b><small>${esc(w.url)} · ${w.events.includes('*')?t('wh.allev'):w.events.map(esc).join(', ')} · ${whState(w)}</small></div>
+   <div class="acts"><button class="btn sm" data-act="whtest" data-id="${w.id}">${ic('play')}${t('wh.test')}</button><button class="btn sm" data-act="whedit" data-id="${w.id}">${ic('edit')}${t('btn.edit')}</button><button class="btn sm bad" data-act="whdel" data-id="${w.id}" data-n="${esc(w.name)}">${ic('trash')}</button></div></div>`).join('')||`<div class="empty">${t('wh.none')}</div>`}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="whnew">${ic('plus')}${t('wh.add')}</button></div></div>`},
 async copias(){
   const bs=await jget('/api/backups');
   const dt=n=>{const d=n.slice(9,23);return `${d.slice(6,8)}/${d.slice(4,6)}/${d.slice(0,4)} ${d.slice(8,10)}:${d.slice(10,12)} UTC`};
-  return `<div class="card"><h3>${ic('disk')}Copias de seguridad</h3><p class="d">Automática cada 24 h; se guardan las 10 últimas. Restaurar sustituye canales, cuentas, usuarios y guía, y tendrás que volver a entrar.</p>
-  ${bs.map(b=>`<div class="item"><div class="l"><b>${dt(b.name)}</b><small>${fmtB(b.size)}</small></div><div class="acts"><a class="btn sm" href="/api/backups/${esc(b.name)}/download">${ic('disk')}Descargar</a><button class="btn sm" data-act="bkrest" data-n="${esc(b.name)}">Restaurar</button><button class="btn sm bad" data-act="bkdel" data-n="${esc(b.name)}">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Aún no hay copias.</div>'}
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="bkmake">Crear copia ahora</button><label class="btn">Restaurar desde archivo…<input type="file" id="bkf" accept=".db" hidden></label></div></div>`}
+  return `<div class="card"><h3>${ic('disk')}${t('sub.backups')}</h3><p class="d">${t('bk.d')}</p>
+  ${bs.map(b=>`<div class="item"><div class="l"><b>${dt(b.name)}</b><small>${fmtB(b.size)}</small></div><div class="acts"><a class="btn sm" href="/api/backups/${esc(b.name)}/download">${ic('disk')}${t('btn.download')}</a><button class="btn sm" data-act="bkrest" data-n="${esc(b.name)}">${t('btn.restore')}</button><button class="btn sm bad" data-act="bkdel" data-n="${esc(b.name)}">${ic('trash')}</button></div></div>`).join('')||`<div class="empty">${t('bk.none')}</div>`}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="bkmake">${t('bk.make')}</button><label class="btn">${t('bk.file')}<input type="file" id="bkf" accept=".db" hidden></label></div></div>`}
 };
 
-const whState=w=>w.last_at?`<span class="tg ${w.last_error?'w':'g'}">${w.last_error?esc(w.last_error):(+w.last_status)+' correcto'}</span> ${esc(fmtDT(w.last_at))}`:'sin entregas todavía';
+const whState=w=>w.last_at?`<span class="tg ${w.last_error?'w':'g'}">${w.last_error?esc(w.last_error):t('wh.ok',{s:+w.last_status})}</span> ${esc(fmtDT(w.last_at))}`:t('wh.never');
 function whModal(w){
   const sel=new Set(w?w.events:['*']),ck=(v,t)=>`<label class="f" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" class="we" value="${esc(v)}" ${sel.has(v)?'checked':''}> ${t}</label>`;
-  modal(`<h3>${w?'Editar webhook':'Nuevo webhook'}</h3><div class="sub3">Recibe un POST JSON por cada evento elegido.</div>
-  <label class="f">Nombre</label><input class="in" id="w-n" maxlength="100" value="${esc(w?w.name:'')}">
-  <label class="f">URL (http:// o https://, hasta 2048 caracteres)</label><input class="in" id="w-u" maxlength="2048" value="${esc(w?w.url:'')}" placeholder="http://192.168.1.10:8123/api/webhook/…">
-  <label class="f">Secreto para firmar (opcional)${w&&w.has_secret?'. Déjalo vacío para conservar el actual':''}</label><input class="in" id="w-s" type="password" maxlength="200" autocomplete="new-password">
-  ${w&&w.has_secret?`<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-ns"> Quitar el secreto (dejar de firmar)</label>`:''}
-  <label class="f">Eventos</label>
-  <div style="max-height:220px;overflow:auto">${ck('*','Todos')}${S.whEv.map(e=>ck(e,`<code>${esc(e)}</code>`)).join('')}</div>
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-e" ${!w||w.enabled?'checked':''}> Activo</label>
-  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="whsave" data-id="${w?w.id:''}">Guardar</button></div>`,true);
+  modal(`<h3>${w?t('wh.edit'):t('wh.new')}</h3><div class="sub3">${t('wh.sub3')}</div>
+  <label class="f">${t('f.name')}</label><input class="in" id="w-n" maxlength="100" value="${esc(w?w.name:'')}">
+  <label class="f">${t('wh.url')}</label><input class="in" id="w-u" maxlength="2048" value="${esc(w?w.url:'')}" placeholder="http://192.168.1.10:8123/api/webhook/…">
+  <label class="f">${t('wh.secret')}${w&&w.has_secret?t('wh.secret.keep'):''}</label><input class="in" id="w-s" type="password" maxlength="200" autocomplete="new-password">
+  ${w&&w.has_secret?`<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-ns"> ${t('wh.nosecret')}</label>`:''}
+  <label class="f">${t('wh.events')}</label>
+  <div style="max-height:220px;overflow:auto">${ck('*',t('chips.all'))}${S.whEv.map(e=>ck(e,`<code>${esc(e)}</code>`)).join('')}</div>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="w-e" ${!w||w.enabled?'checked':''}> ${t('wh.active')}</label>
+  <div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="whsave" data-id="${w?w.id:''}">${t('btn.save')}</button></div>`,true);
 }
 
 /* ---------------- ventanas de canal ---------------- */
 function menuBtn(act,icn,txt,id,extra=''){return `<button class="btn" style="justify-content:flex-start;width:100%;margin-bottom:8px" data-act="${act}" data-id="${id}" ${extra}>${ic(icn)}${txt}</button>`}
 function chMenu(id){
   const c=chById(id);if(!c)return;
-  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${esc(c.group||'')}${c.has_key?' · ClearKey':''}${c.has_catchup?' · catch-up':''}</div>
-  ${menuBtn('mplay','play','Ver en directo',id)}${menuBtn('chguide','cal','Guía de este canal',id)}
-  ${S.me.admin?menuBtn('mrec','rec','Grabar ahora…',id):''}
-  ${S.me.timeshift_minutes?menuBtn('tsh','clock','Ver con retraso (timeshift)…',id):''}
-  ${S.me.admin?menuBtn('srcs','fork',`Fuentes del canal${c.extra_sources?` (${c.extra_sources+1})`:''}`,id)+menuBtn('edit','edit','Editar canal',id):''}`);
+  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${esc(c.group||'')}${c.has_key?' · ClearKey':''}${c.has_catchup?' · '+t('tag.catchup'):''}</div>
+  ${menuBtn('mplay','play',t('menu.live'),id)}${menuBtn('chguide','cal',t('menu.guide'),id)}
+  ${S.me.admin?menuBtn('mrec','rec',t('menu.rec'),id):''}
+  ${S.me.timeshift_minutes?menuBtn('tsh','clock',t('menu.ts'),id):''}
+  ${S.me.admin?menuBtn('srcs','fork',t('menu.src')+(c.extra_sources?` (${c.extra_sources+1})`:''),id)+menuBtn('edit','edit',t('menu.edit'),id):''}`);
 }
 async function chGuide(id){
   const c=chById(id);const l=await jget(`/api/channels/${id}/guide?hours=24&back=${c.has_catchup?24:0}`);const t=now();
-  modal(`<h3>${esc(c.name)}</h3><div class="sub3">Guía de las próximas 24 h${c.has_catchup?' y de las últimas 24':''}</div>
-  ${l.length?l.map(p=>`<div class="item" style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`).join(''):'<div class="empty">Sin datos de guía para este canal. Asigna un ID de guía en Editar canal.</div>'}`,true);
+  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${th('cg.sub')}${c.has_catchup?th('cg.past'):''}</div>
+  ${l.length?l.map(p=>`<div class="item" style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`).join(''):`<div class="empty">${th('cg.none')}</div>`}`,true);
 }
 function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
   const days=c.catchup_days||7,cu=c.has_catchup&&p.start<t-60&&p.start>t-days*86400;
   const at=`data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title)}"`;
-  if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?'Ver':'Ver desde el principio'}</button>`);
-  if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?'Directo':'Ver en directo'}</button>`);
-  if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':'Grabar'}</button><button class="${k}" data-act="pser" ${at} title="Crear una regla que grabe este programa cada vez que se emita">${ic('rec')}${small?'Serie':'Grabar serie'}</button>`);
+  if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?th('btn.watch'):th('prog.fromstart')}</button>`);
+  if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?th('prog.live'):th('menu.live')}</button>`);
+  if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':th('btn.record')}</button><button class="${k}" data-act="pser" ${at} title="${ta('prog.serie.title')}">${ic('rec')}${small?th('prog.serie'):th('prog.recserie')}</button>`);
   return b.join('')}
 function progModal(id,start,stop){
   const c=chById(id),p=(S.gData[id]||[]).find(x=>x.start==start&&x.stop==stop);if(!c||!p)return;
-  modal(`<h3>${esc(p.title)}</h3><div class="sub3">${esc(c.name)} · ${fmtDT(p.start)} – ${fmtT(p.stop)}</div><p style="color:#cfd4e3;margin-bottom:6px">${esc(p.desc||'Sin descripción.')}</p><div class="mf" style="justify-content:flex-start">${progActions(c,p)||'<small style="color:var(--mu)">Este programa no se puede ver ni grabar.</small>'}</div>`);
+  modal(`<h3>${esc(p.title)}</h3><div class="sub3">${esc(c.name)} · ${fmtDT(p.start)} – ${fmtT(p.stop)}</div><p style="color:#cfd4e3;margin-bottom:6px">${esc(p.desc||tx('prog.nodesc'))}</p><div class="mf" style="justify-content:flex-start">${progActions(c,p)||`<small style="color:var(--mu)">${t('prog.noact')}</small>`}</div>`);
 }
 function editModal(id){
   const c=chById(id);if(!c)return;
-  modal(`<h3>Editar canal</h3><div class="sub3">Los cambios se conservan al refrescar la lista.</div>
-  <label class="f">Nombre</label><input class="in" id="e-n" value="${esc(c.name)}">
-  <div class="two"><div><label class="f">Grupo</label><input class="in" id="e-g" value="${esc(c.group)}"></div><div><label class="f">Número</label><input class="in" id="e-u" type="number" min="0" value="${c.number??''}"></div></div>
-  <label class="f">Logo (URL http/https; vacío = el de la lista)</label><div style="display:flex;gap:10px;align-items:center">${logo(c)}<input class="in" id="e-l" value="${esc(c.logo)}" placeholder="https://…"></div>
-  <label class="f">ID de guía (vacío = automático${c.tvg_id?`: ${esc(c.tvg_id)}`:''})</label><input class="in" id="e-e" value="${esc(c.epg_id||'')}" placeholder="${esc(c.tvg_id||'')}">
-  <label class="f">Perfil de stream (se aplica al abrir el canal; los espectadores ya conectados siguen con el anterior)</label>
-  <select class="in" id="e-pf">${[['copy','Copia directa (sin recodificar)'],['audio','Audio a AAC (arregla AC3/EAC3)'],['transcode','Transcodificar vídeo y audio (H.264 + AAC, usa CPU)']].map(([v,t])=>`<option value="${v}"${(c.profile||'copy')===v?' selected':''}>${esc(t)}</option>`).join('')}</select>
-  <label class="f" style="display:flex;gap:10px;align-items:center"><span class="sw ${c.enabled?'on':''}" id="e-on" data-act="swflip"></span> Canal activo</label>
-  <div class="mf" style="justify-content:space-between"><div style="display:flex;gap:6px"><button class="btn sm" data-act="move" data-id="${id}" data-d="-1" title="Subir en el orden">${ic('up')}</button><button class="btn sm" data-act="move" data-id="${id}" data-d="1" title="Bajar en el orden">${ic('down')}</button></div><div style="display:flex;gap:8px"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="esave" data-id="${id}">Guardar</button></div></div>`);
+  modal(`<h3>${t('menu.edit')}</h3><div class="sub3">${t('edit.sub')}</div>
+  <label class="f">${t('f.name')}</label><input class="in" id="e-n" value="${esc(c.name)}">
+  <div class="two"><div><label class="f">${t('edit.group')}</label><input class="in" id="e-g" value="${esc(c.group)}"></div><div><label class="f">${t('edit.num')}</label><input class="in" id="e-u" type="number" min="0" value="${c.number??''}"></div></div>
+  <label class="f">${t('edit.logo')}</label><div style="display:flex;gap:10px;align-items:center">${logo(c)}<input class="in" id="e-l" value="${esc(c.logo)}" placeholder="https://…"></div>
+  <label class="f">${t('edit.epgid',{x:c.tvg_id?': '+c.tvg_id:''})}</label><input class="in" id="e-e" value="${esc(c.epg_id||'')}" placeholder="${esc(c.tvg_id||'')}">
+  <label class="f">${t('edit.profile')}</label>
+  <select class="in" id="e-pf">${[['copy','prof.copy'],['audio','prof.audio'],['transcode','prof.transcode']].map(([v,k])=>`<option value="${v}"${(c.profile||'copy')===v?' selected':''}>${esc(tx(k))}</option>`).join('')}</select>
+  <label class="f" style="display:flex;gap:10px;align-items:center"><span class="sw ${c.enabled?'on':''}" id="e-on" data-act="swflip"></span> ${t('edit.active')}</label>
+  <div class="mf" style="justify-content:space-between"><div style="display:flex;gap:6px"><button class="btn sm" data-act="move" data-id="${id}" data-d="-1" title="${ta('edit.up')}">${ic('up')}</button><button class="btn sm" data-act="move" data-id="${id}" data-d="1" title="${ta('edit.down')}">${ic('down')}</button></div><div style="display:flex;gap:8px"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="esave" data-id="${id}">${t('btn.save')}</button></div></div>`);
 }
 async function srcModal(id){
   const c=chById(id),l=await jget(`/api/channels/${id}/sources`);
-  modal(`<h3>Fuentes de ${esc(c.name)}</h3><div class="sub3">Se prueban por orden; una que falla se aparta 90 s. Las que llevan clave ClearKey se descifran; las demás se reenvían tal cual.</div>
-  ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?'Principal':esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':'sin clave (directo)'}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">Hacer principal</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">Separar fusionados</button>`:''}</div></div>`).join('')}
-  <h3 style="margin-top:16px;font-size:15px">Añadir una fuente</h3>
-  <label class="f">URL del MPD</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">Clave KID:KEY</label><input class="in" id="s-k" placeholder="varias: KID:KEY,KID:KEY" title="Una o varias claves ClearKey (p. ej. una para el vídeo y otra para el audio), separadas por comas; también vale el JSON de inputstream.adaptive"></div><div><label class="f">Etiqueta</label><input class="in" id="s-l"></div></div>
-  <div class="mf"><button class="btn pri" data-act="sadd" data-ch="${id}">${ic('plus')}Añadir</button></div>`,true);
+  modal(`<h3>${t('src.title',{n:c.name})}</h3><div class="sub3">${t('src.sub')}</div>
+  ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?t('src.primary'):esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':t('src.nokey')}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">${t('src.promote')}</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">${t('src.unmerge')}</button>`:''}</div></div>`).join('')}
+  <h3 style="margin-top:16px;font-size:15px">${t('src.add')}</h3>
+  <label class="f">${t('src.mpd')}</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">${t('src.key')}</label><input class="in" id="s-k" placeholder="${ta('src.key.ph')}" title="${ta('src.key.title')}"></div><div><label class="f">${t('src.label')}</label><input class="in" id="s-l"></div></div>
+  <div class="mf"><button class="btn pri" data-act="sadd" data-ch="${id}">${ic('plus')}${t('btn.add')}</button></div>`,true);
 }
 </script>
 <script>
 /* ---------------- H7: reglas al importar ---------------- */
-const RF={group:'el grupo',name:'el nombre'},RM={contains:'contiene',equals:'es igual a',prefix:'empieza por'},RA={disable:'desactivar',set_group:'poner en el grupo',skip:'no importar'};
+const RF={group:'rf.group',name:'rf.name'},RM={contains:'rm.contains',equals:'rm.equals',prefix:'rm.prefix'},RA={disable:'ra.disable',set_group:'ra.set_group',skip:'ra.skip'};
 async function rulesModal(id,name){
   const [rs,pv]=await Promise.all([jget(`/api/accounts/${id}/rules`),S.rprev?jget(`/api/accounts/${id}/rules/preview`):null]);
   S.rr=rs;const cnt=pv?Object.fromEntries(pv.rules.map(r=>[r.id,r.matches])):{};
   const at=(r,d)=>`data-a="${id}" data-n="${esc(name)}" data-id="${r.id}"${d?` data-d="${d}"`:''}`;
-  modal(`<h3>Reglas de importación · ${esc(name)}</h3><div class="sub3">Se aplican por orden a los canales NUEVOS de esta lista; nunca a los que ya existen ni a lo que edites después. No distinguen mayúsculas ni usan expresiones regulares. «No importar» corta las demás reglas; si varias dicen «poner en el grupo», vale la primera.${pv?` Vista previa sobre los ${pv.total} canales actuales de la lista.`:''}</div>
-  ${rs.map((r,i)=>`<div class="item"><div class="l"><b>${i+1}. Si ${RF[r.field]} ${RM[r.mode]} «${esc(r.value)}» → ${RA[r.action]}${r.action==='set_group'?` «${esc(r.arg)}»`:''}</b>${pv?`<small>${cnt[r.id]??0} canales actuales coinciden</small>`:''}</div><div class="acts"><button class="btn sm ic" data-act="rmove" ${at(r,-1)} title="Subir">${ic('up')}</button><button class="btn sm ic" data-act="rmove" ${at(r,1)} title="Bajar">${ic('down')}</button><button class="btn sm bad ic" data-act="rdelrule" ${at(r)} title="Borrar">${ic('trash')}</button></div></div>`).join('')||'<div class="empty">Esta lista no tiene reglas.</div>'}
-  <h3 style="margin-top:16px;font-size:15px">Nueva regla</h3>
-  <div class="two"><div><label class="f">Si…</label><select class="in" id="r-f"><option value="group">el grupo</option><option value="name">el nombre</option></select></div><div><label class="f">…</label><select class="in" id="r-m"><option value="contains">contiene</option><option value="equals">es igual a</option><option value="prefix">empieza por</option></select></div></div>
-  <label class="f">Texto</label><input class="in" id="r-v" maxlength="200">
-  <div class="two"><div><label class="f">Entonces…</label><select class="in" id="r-a"><option value="disable">desactivar el canal</option><option value="set_group">ponerlo en el grupo…</option><option value="skip">no importarlo</option></select></div><div><label class="f">Grupo destino (solo con «ponerlo en el grupo»)</label><input class="in" id="r-g" maxlength="200"></div></div>
-  <div class="mf"><button class="btn" data-act="rprev" data-a="${id}" data-n="${esc(name)}">${ic('search')}Ver cuántos canales alcanza cada regla</button><button class="btn pri" data-act="radd" data-a="${id}" data-n="${esc(name)}">${ic('plus')}Añadir</button></div>`,true);
+  modal(`<h3>${t('rules.title',{n:name})}</h3><div class="sub3">${t('rules.sub')}${pv?' '+t('rules.preview',{n:pv.total}):''}</div>
+  ${rs.map((r,i)=>`<div class="item"><div class="l"><b>${i+1}. ${t('rules.line',{f:tx(RF[r.field]),m:tx(RM[r.mode]),v:r.value,a:tx(RA[r.action])})}${r.action==='set_group'?t('rules.arg',{g:r.arg}):''}</b>${pv?`<small>${t('rules.count',{n:cnt[r.id]??0})}</small>`:''}</div><div class="acts"><button class="btn sm ic" data-act="rmove" ${at(r,-1)} title="${ta('rules.up')}">${ic('up')}</button><button class="btn sm ic" data-act="rmove" ${at(r,1)} title="${ta('rules.down')}">${ic('down')}</button><button class="btn sm bad ic" data-act="rdelrule" ${at(r)} title="${ta('btn.delete')}">${ic('trash')}</button></div></div>`).join('')||`<div class="empty">${t('rules.empty')}</div>`}
+  <h3 style="margin-top:16px;font-size:15px">${t('rules.new')}</h3>
+  <div class="two"><div><label class="f">${t('rules.if')}</label><select class="in" id="r-f"><option value="group">${t('rf.group')}</option><option value="name">${t('rf.name')}</option></select></div><div><label class="f">…</label><select class="in" id="r-m"><option value="contains">${t('rm.contains')}</option><option value="equals">${t('rm.equals')}</option><option value="prefix">${t('rm.prefix')}</option></select></div></div>
+  <label class="f">${t('f.text')}</label><input class="in" id="r-v" maxlength="200">
+  <div class="two"><div><label class="f">${t('rules.then')}</label><select class="in" id="r-a"><option value="disable">${t('ra.o.disable')}</option><option value="set_group">${t('ra.o.set_group')}</option><option value="skip">${t('ra.o.skip')}</option></select></div><div><label class="f">${t('rules.target')}</label><input class="in" id="r-g" maxlength="200"></div></div>
+  <div class="mf"><button class="btn" data-act="rprev" data-a="${id}" data-n="${esc(name)}">${ic('search')}${t('rules.preview.btn')}</button><button class="btn pri" data-act="radd" data-a="${id}" data-n="${esc(name)}">${ic('plus')}${t('btn.add')}</button></div>`,true);
 }
 
 /* ---------------- H8: reglas de grabación y márgenes ---------------- */
 const ruleBody=r=>({name:r.name,channel_id:r.channel_id,mode:r.mode,title:r.title,only_new:r.only_new,enabled:r.enabled,keep_last:r.keep_last,pad_before:r.pad_before,pad_after:r.pad_after});
 async function renderDvr(){
   const rt=++S.rt;let st,rules;
-  try{[st,rules]=await Promise.all([jget('/api/dvr/settings'),jget('/api/rec-rules')])}catch(e){if(rt===S.rt&&S.view==='grab')$('#dvr').innerHTML=`<div class="empty">No se pudo cargar: ${esc(e.message)}</div>`;return}
+  try{[st,rules]=await Promise.all([jget('/api/dvr/settings'),jget('/api/rec-rules')])}catch(e){if(rt===S.rt&&S.view==='grab')$('#dvr').innerHTML=`<div class="empty">${t('err.load',{e:e.message})}</div>`;return}
   if(rt!==S.rt||S.view!=='grab')return;S.rules=rules;
-  $('#dvr').innerHTML=`<div class="card"><h3>${ic('rec')}Reglas de grabación</h3><p class="d">Cada ~10 minutos y tras cada refresco de la guía se buscan, en las próximas 48 h, los programas cuyo título coincida y se programan solos. «Solo nuevos» evita programar dos veces el mismo programa (canal + título + hora), aunque hayas borrado la grabación. También puedes crear una desde la guía con «Grabar serie».</p>
-  ${rules.map(r=>{const c=r.channel_id?chById(r.channel_id):null;return `<div class="item"><div class="l"><b>${esc(r.name||r.title)}${r.enabled?'':' <span class="tg g">pausada</span>'}</b><small>${r.mode==='equals'?'Título igual a':'Título contiene'} «${esc(r.title)}» · ${r.channel_id?(c?esc(c.name):'canal borrado'):'cualquier canal'} · ${r.only_new?'solo nuevos':'sin memoria de repetidos'} · ${r.keep_last?`conserva las ${r.keep_last} últimas`:'conserva todas'}${r.pad_before!=null||r.pad_after!=null?` · márgenes ${r.pad_before??'global'}/${r.pad_after??'global'} min`:''}</small></div><div class="acts"><div class="sw ${r.enabled?'on':''}" data-act="ruletog" data-id="${r.id}" title="Activar o pausar"></div><button class="btn sm" data-act="ruleedit" data-id="${r.id}">${ic('edit')}</button><button class="btn sm bad" data-act="ruledel" data-id="${r.id}">${ic('trash')}</button></div></div>`}).join('')||'<div class="empty">Aún no hay reglas.</div>'}
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="rulenew">${ic('plus')}Nueva regla</button></div></div>
-  <div class="card"><h3>${ic('clock')}Márgenes y retención</h3><p class="d">Los márgenes se aplican a lo que programas desde la guía y a las reglas (una regla puede llevar los suyos). La retención borra solo grabaciones terminadas, nunca las que están grabando.</p>
-  ${row('Empezar antes','Minutos (0–60) que se graba antes de la hora de la guía.',`<input class="in" id="d-b" type="number" min="0" max="60" value="${st.pad_before}" style="width:100px">`)}
-  ${row('Acabar después','Minutos (0–60) que se sigue grabando tras la hora de la guía.',`<input class="in" id="d-a" type="number" min="0" max="60" value="${st.pad_after}" style="width:100px">`)}
-  ${row('Borrar las terminadas tras','Días desde que acabaron (0 = nunca). Se borran el archivo y la fila.',`<input class="in" id="d-r" type="number" min="0" max="3650" value="${st.retention_days}" style="width:100px">`)}
-  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="dvrsave">Guardar</button></div></div>`;
+  $('#dvr').innerHTML=`<div class="card"><h3>${ic('rec')}${t('dvr.title')}</h3><p class="d">${t('dvr.d')}</p>
+  ${rules.map(r=>{const c=r.channel_id?chById(r.channel_id):null;return `<div class="item"><div class="l"><b>${esc(r.name||r.title)}${r.enabled?'':` <span class="tg g">${t('dvr.paused')}</span>`}</b><small>${r.mode==='equals'?t('dvr.eq'):t('dvr.has')} ${t('q',{x:r.title})} · ${r.channel_id?(c?esc(c.name):t('dvr.delch')):t('dvr.anych')} · ${r.only_new?t('dvr.onlynew'):t('dvr.nomem')} · ${r.keep_last?t('dvr.keep',{n:r.keep_last}):t('dvr.keepall')}${r.pad_before!=null||r.pad_after!=null?` · ${t('dvr.pads',{a:r.pad_before??tx('dvr.global'),b:r.pad_after??tx('dvr.global')})}`:''}</small></div><div class="acts"><div class="sw ${r.enabled?'on':''}" data-act="ruletog" data-id="${r.id}" title="${ta('dvr.toggle')}"></div><button class="btn sm" data-act="ruleedit" data-id="${r.id}">${ic('edit')}</button><button class="btn sm bad" data-act="ruledel" data-id="${r.id}">${ic('trash')}</button></div></div>`}).join('')||`<div class="empty">${t('dvr.none')}</div>`}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="rulenew">${ic('plus')}${t('rules.new')}</button></div></div>
+  <div class="card"><h3>${ic('clock')}${t('dvr.pad.title')}</h3><p class="d">${t('dvr.pad.d')}</p>
+  ${row(t('dvr.before'),t('dvr.before.sub'),`<input class="in" id="d-b" type="number" min="0" max="60" value="${st.pad_before}" style="width:100px">`)}
+  ${row(t('dvr.after'),t('dvr.after.sub'),`<input class="in" id="d-a" type="number" min="0" max="60" value="${st.pad_after}" style="width:100px">`)}
+  ${row(t('dvr.ret'),t('dvr.ret.sub'),`<input class="in" id="d-r" type="number" min="0" max="3650" value="${st.retention_days}" style="width:100px">`)}
+  <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="dvrsave">${t('btn.save')}</button></div></div>`;
 }
 function ruleModal(r){
-  modal(`<h3>${r.id?'Editar regla':'Nueva regla de grabación'}</h3><div class="sub3">Se busca en la guía de las próximas 48 h.</div>
-  <label class="f">Nombre (opcional)</label><input class="in" id="q-n" value="${esc(r.name||'')}" maxlength="100">
-  <div class="two"><div><label class="f">El título del programa…</label><select class="in" id="q-m"><option value="contains" ${r.mode!=='equals'?'selected':''}>contiene</option><option value="equals" ${r.mode==='equals'?'selected':''}>es igual a</option></select></div><div><label class="f">Texto</label><input class="in" id="q-t" value="${esc(r.title||'')}" maxlength="200"></div></div>
-  <label class="f">Canal</label><select class="in" id="q-c"><option value="">Cualquier canal</option>${S.chs.map(c=>`<option value="${c.id}" ${c.id==r.channel_id?'selected':''}>${esc(c.name)}${c.group?' · '+esc(c.group):''}</option>`).join('')}</select>
-  <div class="two"><div><label class="f">Margen antes (min; vacío = global)</label><input class="in" id="q-pb" type="number" min="0" max="60" value="${r.pad_before??''}"></div><div><label class="f">Margen después (min; vacío = global)</label><input class="in" id="q-pa" type="number" min="0" max="60" value="${r.pad_after??''}"></div></div>
-  <label class="f">Conservar las últimas N grabaciones de esta regla (0 = todas)</label><input class="in" id="q-k" type="number" min="0" max="1000" value="${r.keep_last||0}" style="max-width:140px">
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-o" ${r.only_new===false?'':'checked'}>Solo nuevos: no volver a programar el mismo programa aunque borres la grabación</label>
-  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-e" ${r.enabled===false?'':'checked'}>Regla activa</label>
-  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="rulesave" data-id="${r.id||''}">Guardar</button></div>`,true);
+  modal(`<h3>${r.id?t('rm.edit'):t('rm.newrec')}</h3><div class="sub3">${t('rm.sub')}</div>
+  <label class="f">${t('rm.name')}</label><input class="in" id="q-n" value="${esc(r.name||'')}" maxlength="100">
+  <div class="two"><div><label class="f">${t('rm.title')}</label><select class="in" id="q-m"><option value="contains" ${r.mode!=='equals'?'selected':''}>${t('rm.contains')}</option><option value="equals" ${r.mode==='equals'?'selected':''}>${t('rm.equals')}</option></select></div><div><label class="f">${t('f.text')}</label><input class="in" id="q-t" value="${esc(r.title||'')}" maxlength="200"></div></div>
+  <label class="f">${t('th.channel')}</label><select class="in" id="q-c"><option value="">${t('rm.anych')}</option>${S.chs.map(c=>`<option value="${c.id}" ${c.id==r.channel_id?'selected':''}>${esc(c.name)}${c.group?' · '+esc(c.group):''}</option>`).join('')}</select>
+  <div class="two"><div><label class="f">${t('rm.padb')}</label><input class="in" id="q-pb" type="number" min="0" max="60" value="${r.pad_before??''}"></div><div><label class="f">${t('rm.pada')}</label><input class="in" id="q-pa" type="number" min="0" max="60" value="${r.pad_after??''}"></div></div>
+  <label class="f">${t('rm.keep')}</label><input class="in" id="q-k" type="number" min="0" max="1000" value="${r.keep_last||0}" style="max-width:140px">
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-o" ${r.only_new===false?'':'checked'}>${t('rm.onlynew')}</label>
+  <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ck" id="q-e" ${r.enabled===false?'':'checked'}>${t('rm.active')}</label>
+  <div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="rulesave" data-id="${r.id||''}">${t('btn.save')}</button></div>`,true);
 }
 
 /* ---------------- acciones ---------------- */
@@ -768,24 +1721,24 @@ pcu:(d)=>{mclose();playCatch(+d.id,+d.start,+d.stop,0,d.t)},
 cuj:(d)=>{const p=S.play;if(p?.kind==='catch')playCatch(p.id,p.start,p.stop,cuPos()+(+d.d),p.title)},
 gshift:(d)=>{S.gFrom+=+d.d;renderGuia()},
 gnow:()=>{S.gFrom=gAlign();renderGuia()},
-tsh:safe(async(d)=>{const max=S.me.timeshift_minutes;const m=await askNum('¿Cuántos minutos atrás?',Math.min(5,max),{sub:`Máximo ${max}. Solo hay lo emitido desde que alguien abrió el canal.`});if(m>0)startPlay({kind:'back',id:+d.id,min:m,src:`/timeshift/${d.id}/play?back=${Math.round(Math.min(m,max)*60)}`})}),
-rec:safe(async(d)=>{const m=await askNum('¿Cuántos minutos grabar desde ahora?',30);if(m>0){const t=now();await jpost('/api/recordings',{channel_id:+d.id,start:t,stop:t+m*60,title:''});toast('Grabación programada','ok');await loadRecs();render()}}),
+tsh:safe(async(d)=>{const max=S.me.timeshift_minutes;const m=await askNum(tx('tsh.q'),Math.min(5,max),{sub:tx('tsh.sub',{max})});if(m>0)startPlay({kind:'back',id:+d.id,min:m,src:`/timeshift/${d.id}/play?back=${Math.round(Math.min(m,max)*60)}`})}),
+rec:safe(async(d)=>{const m=await askNum(tx('rec.q'),30);if(m>0){const t=now();await jpost('/api/recordings',{channel_id:+d.id,start:t,stop:t+m*60,title:''});toast(tx('rec.scheduled'),'ok');await loadRecs();render()}}),
 mrec:(d)=>A.rec(d),
-prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t,guide:true});toast('Grabación programada (con los márgenes de Grabaciones)','ok');await loadRecs();render()}),
+prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t,guide:true});toast(tx('rec.scheduled2'),'ok');await loadRecs();render()}),
 rplay:(d)=>{const r=S.recs.find(x=>x.id==d.id);if(r)startPlay({kind:'rec',id:0,title:r.title,src:`/recordings/${r.id}/play`})},
 rstop:safe(async(d)=>{await jpost(`/api/recordings/${d.id}/stop`);await loadRecs();render()}),
-rdel:safe(async(d)=>{if(await ask('¿Borrar la grabación y su archivo?',{ok:'Borrar',bad:true})){await jpost(`/api/recordings/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
+rdel:safe(async(d)=>{if(await ask(tx('rec.delq'),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/recordings/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
 /* H7: selección y edición en bloque */
 sel:(d,t)=>{t.checked?S.sel.add(+d.id):S.sel.delete(+d.id);renderBulk()},
 selall:(d,t)=>{filtered().forEach(c=>t.checked?S.sel.add(c.id):S.sel.delete(c.id));renderList()},
 selclr:()=>{S.sel.clear();renderList()},
 bk:safe(async(d)=>{
   const ids=[...S.sel];if(!ids.length)return;
-  if(ids.length>5000)throw new Error('Máximo 5000 canales por operación: quita algunos de la selección.');
+  if(ids.length>5000)throw new Error(tx('bulk.max'));
   const b={ids,action:d.a};
-  if(d.a==='set_group'){const g=await askText(`Cambiar el grupo de ${ids.length} canales`,'Nombre del grupo (vacío = sin grupo)','',{sub:'Se conserva al refrescar las listas.'});if(g===null)return;b.group=g}
-  if(d.a==='renumber'){const n=await askNum(`Numerar ${ids.length} canales desde…`,1,{unit:'Número inicial',sub:'Reciben números consecutivos en el orden actual de la lista. Si pisaran el número de otros canales, no se cambia nada.'});if(!n)return;b.start=n}
-  try{const r=await jpost('/api/channels/bulk',b);toast(`${r.changed} canales actualizados`,'ok')}catch(e){errModal(e.message);return}
+  if(d.a==='set_group'){const g=await askText(tx('bulk.grp.title',{n:ids.length}),tx('bulk.grp.label'),'',{sub:tx('bulk.grp.sub')});if(g===null)return;b.group=g}
+  if(d.a==='renumber'){const n=await askNum(tx('bulk.num.title',{n:ids.length}),1,{unit:tx('bulk.num.unit'),sub:tx('bulk.num.sub')});if(!n)return;b.start=n}
+  try{const r=await jpost('/api/channels/bulk',b);toast(tx('bulk.done',{n:r.changed}),'ok')}catch(e){errModal(e.message);return}
   await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
 /* H7: reglas al importar y numeración por grupos */
 accrules:safe(async(d)=>{S.rprev=false;await rulesModal(+d.id,d.n)}),
@@ -793,94 +1746,94 @@ radd:safe(async(d)=>{await jpost(`/api/accounts/${d.a}/rules`,{field:$('#r-f').v
 rdelrule:safe(async(d)=>{await jpost(`/api/import-rules/${d.id}`,undefined,'DELETE');await rulesModal(+d.a,d.n)}),
 rmove:safe(async(d)=>{const ids=S.rr.map(r=>r.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost(`/api/accounts/${d.a}/rules/reorder`,ids);await rulesModal(+d.a,d.n)}),
 rprev:safe(async(d)=>{S.rprev=true;await rulesModal(+d.a,d.n)}),
-grsave:safe(async(d)=>{const v=parseInt($('#gr-'+d.i).value);await jpost('/api/groups/ranges',{group:d.g,start:Number.isFinite(v)?v:null});toast('Guardado','ok')}),
-grrenum:safe(async()=>{if(!await ask('¿Renumerar los canales de los grupos con número inicial?',{sub:'Cada grupo recibe números consecutivos desde su inicio, en el orden actual de la lista. Si algún rango choca con otro, no se cambia nada.',ok:'Renumerar'}))return;try{const r=await jpost('/api/groups/renumber',{});toast(`${r.channels} canales renumerados en ${r.groups} grupos`,'ok');await loadChannels();render()}catch(e){errModal(e.message)}}),
+grsave:safe(async(d)=>{const v=parseInt($('#gr-'+d.i).value);await jpost('/api/groups/ranges',{group:d.g,start:Number.isFinite(v)?v:null});toast(tx('toast.saved'),'ok')}),
+grrenum:safe(async()=>{if(!await ask(tx('grp.renum.q'),{sub:tx('grp.renum.sub'),ok:tx('btn.renumber')}))return;try{const r=await jpost('/api/groups/renumber',{});toast(tx('grp.renum.done',{c:r.channels,g:r.groups}),'ok');await loadChannels();render()}catch(e){errModal(e.message)}}),
 /* H8: reglas de grabación */
 pser:(d)=>{mclose();ruleModal({title:d.t,mode:'equals',channel_id:+d.id,only_new:true,enabled:true})},
 rulenew:()=>ruleModal({mode:'contains',only_new:true,enabled:true}),
 ruleedit:(d)=>{const r=S.rules.find(x=>x.id==d.id);if(r)ruleModal(r)},
 ruletog:safe(async(d)=>{const r=S.rules.find(x=>x.id==d.id);if(!r)return;await jpost(`/api/rec-rules/${r.id}`,{...ruleBody(r),enabled:!r.enabled},'PUT');await loadRecs();render()}),
-ruledel:safe(async(d)=>{if(await ask('¿Borrar la regla?',{sub:'Las grabaciones que ya creó se quedan.',ok:'Borrar',bad:true})){await jpost(`/api/rec-rules/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
+ruledel:safe(async(d)=>{if(await ask(tx('rule.delq'),{sub:tx('rule.delsub'),ok:tx('btn.delete'),bad:true})){await jpost(`/api/rec-rules/${d.id}`,undefined,'DELETE');await loadRecs();render()}}),
 rulesave:safe(async(d)=>{const v=id=>$(id).value.trim(),num=id=>v(id)===''?null:+v(id);
   const b={name:v('#q-n'),channel_id:v('#q-c')?+v('#q-c'):null,mode:$('#q-m').value,title:v('#q-t'),only_new:$('#q-o').checked,enabled:$('#q-e').checked,keep_last:parseInt($('#q-k').value)||0,pad_before:num('#q-pb'),pad_after:num('#q-pa')};
   const r=d.id?await jpost(`/api/rec-rules/${d.id}`,b,'PUT'):await jpost('/api/rec-rules',b);
-  mclose();toast(`Regla guardada${r?.created?` · ${r.created} grabaciones programadas`:''}`,'ok');await loadRecs();render()}),
-dvrsave:safe(async()=>{await jpost('/api/dvr/settings',{pad_before:parseInt($('#d-b').value)||0,pad_after:parseInt($('#d-a').value)||0,retention_days:parseInt($('#d-r').value)||0});toast('Guardado','ok')}),
+  mclose();toast(tx('rule.saved')+(r?.created?' · '+tx('rule.created',{n:r.created}):''),'ok');await loadRecs();render()}),
+dvrsave:safe(async()=>{await jpost('/api/dvr/settings',{pad_before:parseInt($('#d-b').value)||0,pad_after:parseInt($('#d-a').value)||0,retention_days:parseInt($('#d-r').value)||0});toast(tx('toast.saved'),'ok')}),
 edit:(d)=>editModal(+d.id),
-esave:safe(async(d)=>{const n=parseInt($('#e-u').value),c=chById(+d.id),lg=$('#e-l').value.trim();await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,profile:$('#e-pf').value,enabled:$('#e-on').classList.contains('on'),...(lg!==(c?.logo||'')?{logo:lg}:{})},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast('Guardado','ok');render()}),
-move:safe(async(d)=>{const ids=S.chs.map(c=>c.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost('/api/channels/reorder',ids);await loadChannels();render();toast('Orden cambiado','ok')}),
+esave:safe(async(d)=>{const n=parseInt($('#e-u').value),c=chById(+d.id),lg=$('#e-l').value.trim();await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,profile:$('#e-pf').value,enabled:$('#e-on').classList.contains('on'),...(lg!==(c?.logo||'')?{logo:lg}:{})},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast(tx('toast.saved'),'ok');render()}),
+move:safe(async(d)=>{const ids=S.chs.map(c=>c.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost('/api/channels/reorder',ids);await loadChannels();render();toast(tx('edit.moved'),'ok')}),
 srcs:safe(async(d)=>srcModal(+d.id)),
-sadd:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/sources`,{url:$('#s-u').value,key:$('#s-k').value,label:$('#s-l').value});await loadChannels();render();await srcModal(+d.ch);toast('Fuente añadida','ok')}),
+sadd:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/sources`,{url:$('#s-u').value,key:$('#s-k').value,label:$('#s-l').value});await loadChannels();render();await srcModal(+d.ch);toast(tx('src.added'),'ok')}),
 sdel:safe(async(d)=>{await jpost(`/api/sources/${d.id}`,undefined,'DELETE');await loadChannels();render();await srcModal(+d.ch)}),
 spro:safe(async(d)=>{await jpost(`/api/sources/${d.id}/promote`);await loadChannels();render();await srcModal(+d.ch)}),
 sunm:safe(async(d)=>{await jpost(`/api/channels/${d.ch}/unmerge`);await loadChannels();render();await srcModal(+d.ch)}),
 /* ajustes */
-pwmodal:()=>modal(`<h3>Cambiar contraseña</h3><label class="f">Contraseña actual</label><input class="in" id="p0" type="password" autocomplete="current-password"><label class="f">Nueva (mín. 6)</label><input class="in" id="p1" type="password" autocomplete="new-password"><label class="f">Repetir la nueva</label><input class="in" id="p2" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="pwsave">Guardar</button></div>`),
-pwsave:safe(async()=>{if($('#p1').value!==$('#p2').value)throw new Error('Las dos contraseñas nuevas no coinciden');await jpost('/api/me/password',{old:$('#p0').value,new:$('#p1').value});mclose();toast('Contraseña cambiada. Vuelve a entrar.','ok');setTimeout(()=>location.reload(),1500)}),
-tokregen:safe(async()=>{if(await ask('¿Regenerar tu token?',{sub:'Las direcciones que ya hayas copiado dejarán de funcionar.',ok:'Regenerar',bad:true})){const r=await jpost('/api/me/token');S.me.api_token=r.api_token;toast('Token regenerado','ok');renderAjustes()}}),
-accadd:safe(async()=>{const b={name:$('#an').value||'Lista',refresh_hours:+$('#ah').value||0,max_streams:+$('#am').value||0,user_agent:$('#aua').value};let xe=null;if($('#axt').checked){const p=await jpost('/api/xtream/probe',{server:$('#axs').value,username:$('#axu').value,password:$('#axp').value});b.url=p.m3u_url;if(!b.max_streams&&p.max_connections)b.max_streams=p.max_connections;if($('#axe').checked)xe=p.xmltv_url}else if($('#at').value.trim())b.text=$('#at').value;else b.url=$('#au').value;const r=await jpost('/api/accounts',b);if(xe){try{await jpost('/api/epg/sources',{name:b.name+' (guía)',url:xe,refresh_hours:12})}catch(e){toast('Lista añadida, pero no se pudo añadir su guía: '+(e.message||e),'err')}}toast(`Importada: ${r.result.added} nuevos, ${r.result.updated} actualizados`,'ok');await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
+pwmodal:()=>modal(`<h3>${t('acct.pw.btn')}</h3><label class="f">${t('pw.cur')}</label><input class="in" id="p0" type="password" autocomplete="current-password"><label class="f">${t('pw.new')}</label><input class="in" id="p1" type="password" autocomplete="new-password"><label class="f">${t('pw.rep')}</label><input class="in" id="p2" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="pwsave">${t('btn.save')}</button></div>`),
+pwsave:safe(async()=>{if($('#p1').value!==$('#p2').value)throw new Error(tx('pw.mismatch'));await jpost('/api/me/password',{old:$('#p0').value,new:$('#p1').value});mclose();toast(tx('pw.done'),'ok');setTimeout(()=>location.reload(),1500)}),
+tokregen:safe(async()=>{if(await ask(tx('tok.q'),{sub:tx('tok.sub'),ok:tx('btn.regen'),bad:true})){const r=await jpost('/api/me/token');S.me.api_token=r.api_token;toast(tx('toast.tokregen'),'ok');renderAjustes()}}),
+accadd:safe(async()=>{const b={name:$('#an').value||tx('acc.default'),refresh_hours:+$('#ah').value||0,max_streams:+$('#am').value||0,user_agent:$('#aua').value};let xe=null;if($('#axt').checked){const p=await jpost('/api/xtream/probe',{server:$('#axs').value,username:$('#axu').value,password:$('#axp').value});b.url=p.m3u_url;if(!b.max_streams&&p.max_connections)b.max_streams=p.max_connections;if($('#axe').checked)xe=p.xmltv_url}else if($('#at').value.trim())b.text=$('#at').value;else b.url=$('#au').value;const r=await jpost('/api/accounts',b);if(xe){try{await jpost('/api/epg/sources',{name:b.name+' ('+tx('acc.guide')+')',url:xe,refresh_hours:12})}catch(e){toast(tx('acc.guidefail',{e:e.message||e}),'err')}}toast(tx('acc.imported',{a:r.result.added,u:r.result.updated}),'ok');await Promise.all([loadChannels(),loadGroups(),loadNow()]);render()}),
 axtmode:()=>{const x=$('#axt').checked;$('#axt-box').style.display=x?'block':'none';$('#am3u-box').style.display=x?'none':'block'},
 xttoggle:safe(async(d)=>{await jpost('/api/xtream',{enabled:d.on==='1'});renderAjustes()}),
-accedit:(d)=>{const a=S.accs.find(x=>x.id==d.id);if(!a)return;modal(`<h3>Ajustes de la lista</h3><div class="sub3">${esc(a.name)}</div>
-  <label class="f">Nombre</label><input class="in" id="ae-n" value="${esc(a.name)}">
-  <label class="f">Refrescar cada (horas, 0 = manual; solo con URL)</label><input class="in" id="ae-h" type="number" min="0" value="${a.refresh_hours}" style="max-width:120px">
-  <label class="f">Máximo de streams simultáneos (0 = sin límite). Ahora: ${a.in_use} en uso</label><input class="in" id="ae-m" type="number" min="0" max="1000" value="${a.max_streams}" style="max-width:120px">
-  <label class="f">User-Agent (vacío = el de navegador por defecto). Se usa al descargar la lista y al abrir sus canales</label><input class="in" id="ae-u" maxlength="256" value="${esc(a.user_agent||'')}">
-  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="accsave" data-id="${a.id}">Guardar</button></div>`)},
-accsave:safe(async(d)=>{await jpost(`/api/accounts/${d.id}`,{name:$('#ae-n').value||'Lista',refresh_hours:+$('#ae-h').value||0,max_streams:+$('#ae-m').value||0,user_agent:$('#ae-u').value},'PUT');mclose();toast('Guardado','ok');render()}),
-accref:safe(async(d)=>{const r=await jpost(`/api/accounts/${d.id}/refresh`);toast(`Refrescada: ${r.added} nuevos, ${r.updated} actualizados, ${r.removed} quitados`,'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
-acctext:(d)=>modal(`<h3>Actualizar la lista</h3><div class="sub3">Pega el contenido nuevo del M3U. Se conservan tus ediciones.</div><textarea class="in" id="ut" style="min-height:180px"></textarea><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="acttsave" data-id="${d.id}">Actualizar</button></div>`),
-acttsave:safe(async(d)=>{const r=await fetch(`/api/accounts/${d.id}/text`,{method:'POST',body:$('#ut').value});if(!r.ok)throw new Error(await r.text());const j=await r.json();mclose();toast(`Actualizada: ${j.added} nuevos, ${j.updated} actualizados, ${j.removed} quitados`,'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
-accdel:safe(async(d)=>{if(await ask(`¿Borrar la lista «${d.n}» y sus canales?`,{ok:'Borrar',bad:true})){await jpost(`/api/accounts/${d.id}`,undefined,'DELETE');await Promise.all([loadChannels(),loadGroups()]);render()}}),
-merge:safe(async()=>{if(!await ask('¿Fusionar canales duplicados?',{sub:'Los canales con el mismo nombre pasan a ser fuentes alternativas de uno solo. Se puede deshacer canal a canal.',ok:'Fusionar'}))return;const r=await jpost('/api/channels/merge-duplicates');toast(r.merged?`${r.merged} canales fusionados en ${r.groups.length}`:'No hay duplicados que fusionar','ok');await loadChannels();render()}),
-epgadd:safe(async()=>{const r=await jpost('/api/epg/sources',{name:$('#en').value||'Guía',url:$('#eu').value,refresh_hours:+$('#eh').value||0});toast(`Importados ${r.programmes} programas`,'ok');await Promise.all([loadChannels(),loadNow()]);render()}),
-epgref:safe(async(d)=>{const r=await jpost(`/api/epg/sources/${d.id}/refresh`);toast(`${r.programmes} programas`,'ok');await loadNow();render()}),
-epgdel:safe(async(d)=>{if(await ask('¿Borrar esta guía?',{ok:'Borrar',bad:true})){await jpost(`/api/epg/sources/${d.id}`,undefined,'DELETE');await loadNow();render()}}),
-automap:safe(async()=>{const j=await jpost('/api/epg/automap');await Promise.all([loadChannels(),loadNow()]);$('#amres').innerHTML=`<b>${j.matched}</b> enlazados (${j.approx.length} aproximados), ${j.already} ya tenían guía, ${j.unmatched.length} sin guía.`+(j.approx.length?`<br>Aproximados: ${j.approx.map(esc).join('; ')}`:'')+(j.unmatched.length?`<br>Sin guía: ${j.unmatched.slice(0,30).map(esc).join(', ')}${j.unmatched.length>30?'…':''}`:'')}),
+accedit:(d)=>{const a=S.accs.find(x=>x.id==d.id);if(!a)return;modal(`<h3>${t('acc.edit')}</h3><div class="sub3">${esc(a.name)}</div>
+  <label class="f">${t('f.name')}</label><input class="in" id="ae-n" value="${esc(a.name)}">
+  <label class="f">${t('acc.hours')}</label><input class="in" id="ae-h" type="number" min="0" value="${a.refresh_hours}" style="max-width:120px">
+  <label class="f">${t('acc.max2',{n:a.in_use})}</label><input class="in" id="ae-m" type="number" min="0" max="1000" value="${a.max_streams}" style="max-width:120px">
+  <label class="f">${t('acc.ua.label2')}</label><input class="in" id="ae-u" maxlength="256" value="${esc(a.user_agent||'')}">
+  <div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="accsave" data-id="${a.id}">${t('btn.save')}</button></div>`)},
+accsave:safe(async(d)=>{await jpost(`/api/accounts/${d.id}`,{name:$('#ae-n').value||tx('acc.default'),refresh_hours:+$('#ae-h').value||0,max_streams:+$('#ae-m').value||0,user_agent:$('#ae-u').value},'PUT');mclose();toast(tx('toast.saved'),'ok');render()}),
+accref:safe(async(d)=>{const r=await jpost(`/api/accounts/${d.id}/refresh`);toast(tx('acc.refreshed',{a:r.added,u:r.updated,r:r.removed}),'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
+acctext:(d)=>modal(`<h3>${t('acc.text.title')}</h3><div class="sub3">${t('acc.text.sub')}</div><textarea class="in" id="ut" style="min-height:180px"></textarea><div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="acttsave" data-id="${d.id}">${t('btn.update')}</button></div>`),
+acttsave:safe(async(d)=>{const r=await fetch(`/api/accounts/${d.id}/text`,{method:'POST',body:$('#ut').value});if(!r.ok)throw new Error(await r.text());const j=await r.json();mclose();toast(tx('acc.text.done',{a:j.added,u:j.updated,r:j.removed}),'ok');await Promise.all([loadChannels(),loadGroups()]);render()}),
+accdel:safe(async(d)=>{if(await ask(tx('acc.delq',{n:d.n}),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/accounts/${d.id}`,undefined,'DELETE');await Promise.all([loadChannels(),loadGroups()]);render()}}),
+merge:safe(async()=>{if(!await ask(tx('merge.q'),{sub:tx('merge.sub'),ok:tx('btn.merge')}))return;const r=await jpost('/api/channels/merge-duplicates');toast(r.merged?tx('merge.done',{n:r.merged,g:r.groups.length}):tx('merge.none'),'ok');await loadChannels();render()}),
+epgadd:safe(async()=>{const r=await jpost('/api/epg/sources',{name:$('#en').value||tx('epg.default'),url:$('#eu').value,refresh_hours:+$('#eh').value||0});toast(tx('epg.imported',{n:r.programmes}),'ok');await Promise.all([loadChannels(),loadNow()]);render()}),
+epgref:safe(async(d)=>{const r=await jpost(`/api/epg/sources/${d.id}/refresh`);toast(tx('n.programs',{n:r.programmes}),'ok');await loadNow();render()}),
+epgdel:safe(async(d)=>{if(await ask(tx('epg.delq'),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/epg/sources/${d.id}`,undefined,'DELETE');await loadNow();render()}}),
+automap:safe(async()=>{const j=await jpost('/api/epg/automap');await Promise.all([loadChannels(),loadNow()]);$('#amres').innerHTML=t('map.res',{m:j.matched,a:j.approx.length,al:j.already,u:j.unmatched.length})+(j.approx.length?`<br>${t('map.approx',{l:j.approx.join('; ')})}`:'')+(j.unmatched.length?`<br>${t('map.unm',{l:j.unmatched.slice(0,30).join(', ')+(j.unmatched.length>30?'…':'')})}`:'')}),
 gtoggle:safe(async(d)=>{await jpost('/api/groups',{name:d.g,enabled:d.on==='1'});await Promise.all([loadChannels(),loadGroups()]);render()}),
 hdtoggle:safe(async(d)=>{await jpost('/api/hdhr',{open:d.on==='1'});S.hd=await jget('/api/hdhr');render()}),
 hdsrc:safe(async(d)=>{await jpost('/api/hdhr',{source:d.s});renderAjustes()}),
-hdregen:safe(async()=>{if(await ask('¿Regenerar el token de streams?',{sub:'Tendrás que volver a añadir el sintonizador en Plex y cambiar la dirección de la guía.',ok:'Regenerar',bad:true})){await jpost('/api/hdhr',{regenerate_token:true});toast('Token regenerado','ok');renderAjustes()}}),
-useradd:safe(async()=>{await jpost('/api/users',{username:$('#nu').value,password:$('#np').value,admin:$('#na').checked});toast('Usuario creado','ok');renderAjustes()}),
-userdel:safe(async(d)=>{if(await ask(`¿Borrar al usuario «${d.n}»?`,{ok:'Borrar',bad:true})){await jpost(`/api/users/${d.id}`,undefined,'DELETE');renderAjustes()}}),
-userpw:(d)=>modal(`<h3>Contraseña de ${esc(d.n)}</h3><label class="f">Nueva contraseña (mín. 6)</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">Guardar</button></div>`),
+hdregen:safe(async()=>{if(await ask(tx('hd.q'),{sub:tx('hd.sub'),ok:tx('btn.regen'),bad:true})){await jpost('/api/hdhr',{regenerate_token:true});toast(tx('toast.tokregen'),'ok');renderAjustes()}}),
+useradd:safe(async()=>{await jpost('/api/users',{username:$('#nu').value,password:$('#np').value,admin:$('#na').checked});toast(tx('usr.created'),'ok');renderAjustes()}),
+userdel:safe(async(d)=>{if(await ask(tx('usr.delq',{n:d.n}),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/users/${d.id}`,undefined,'DELETE');renderAjustes()}}),
+userpw:(d)=>modal(`<h3>${t('usr.pw.title',{n:d.n})}</h3><label class="f">${t('usr.pw.new')}</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">${t('btn.save')}</button></div>`),
 userlim:safe(async(d)=>{
   const [us]=await Promise.all([jget('/api/users'),loadGroups()]);const u=us.find(x=>x.id==d.id);if(!u)return;
   const sel=new Set((u.groups||[]).map(g=>g.toLowerCase()));
-  modal(`<h3>Límites de ${esc(u.username)}</h3><div class="sub3">Solo afectan a esta cuenta.</div>
-  <div class="two"><div><label class="f">Streams simultáneos (0 = sin límite)</label><input class="in" id="ul-m" type="number" min="0" max="1000" value="${+u.max_streams||0}"></div><div><label class="f">Caduca el (vacío = nunca)</label><input class="in" id="ul-e" type="date" value="${u.expires_at?dateVal(u.expires_at):''}"></div></div>
-  <label class="f">Grupos visibles (ninguno marcado = todos)</label>
-  <div style="max-height:220px;overflow:auto">${S.groups.map(g=>`<label class="f" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" class="ug" value="${esc(g.name)}" ${sel.has(g.name.toLowerCase())?'checked':''}> ${esc(g.name||'Sin grupo')}</label>`).join('')}</div>
-  <div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userlimsave" data-id="${u.id}">Guardar</button></div>`,true)}),
+  modal(`<h3>${t('usr.lim.title',{n:u.username})}</h3><div class="sub3">${t('usr.lim.sub')}</div>
+  <div class="two"><div><label class="f">${t('usr.lim.max')}</label><input class="in" id="ul-m" type="number" min="0" max="1000" value="${+u.max_streams||0}"></div><div><label class="f">${t('usr.lim.exp')}</label><input class="in" id="ul-e" type="date" value="${u.expires_at?dateVal(u.expires_at):''}"></div></div>
+  <label class="f">${t('usr.lim.groups')}</label>
+  <div style="max-height:220px;overflow:auto">${S.groups.map(g=>`<label class="f" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" class="ug" value="${esc(g.name)}" ${sel.has(g.name.toLowerCase())?'checked':''}> ${esc(g.name||tx('group.none'))}</label>`).join('')}</div>
+  <div class="mf"><button class="btn" data-act="mclose">${t('btn.cancel')}</button><button class="btn pri" data-act="userlimsave" data-id="${u.id}">${t('btn.save')}</button></div>`,true)}),
 userlimsave:safe(async(d)=>{const e=$('#ul-e').value;
   await jpost(`/api/users/${d.id}`,{max_streams:parseInt($('#ul-m').value)||0,expires_at:e?Math.floor(new Date(e+'T23:59:59').getTime()/1000):null,groups:$$('.ug:checked').map(x=>x.value)},'PATCH');
-  mclose();toast('Guardado','ok');renderAjustes()}),
+  mclose();toast(tx('toast.saved'),'ok');renderAjustes()}),
 histq:safe(async()=>{S.hq={user:$('#hq-u').value.trim(),channel:$('#hq-c').value.trim()};$('#st-hist').innerHTML=histHtml(await jget(histUrl()))}),
-userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast('Contraseña cambiada','ok')}),
-limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast('Guardado','ok');renderAjustes();renderStatus()}),
-dpset:safe(async(d)=>{await jpost('/api/settings',{direct_play:d.on==='1'});await loadCfg();toast('Guardado','ok');renderAjustes()}),
+userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast(tx('usr.pw.done'),'ok')}),
+limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast(tx('toast.saved'),'ok');renderAjustes();renderStatus()}),
+dpset:safe(async(d)=>{await jpost('/api/settings',{direct_play:d.on==='1'});await loadCfg();toast(tx('toast.saved'),'ok');renderAjustes()}),
 updcheck:()=>{S.updForce=1;renderAjustes()},
 updo:safe(async(d)=>{
-  if(!await ask(`¿Actualizar a la versión ${d.v}?`,{sub:'El servidor se reiniciará y los streams en curso se cortarán unos segundos.',ok:'Actualizar'}))return;
-  toast('Descargando la versión nueva…');await jpost('/api/update');toast('Instalada. Reiniciando…','ok');
+  if(!await ask(tx('upd.q',{v:d.v}),{sub:tx('upd.q.sub'),ok:tx('btn.update')}))return;
+  toast(tx('upd.downloading'));await jpost('/api/update');toast(tx('upd.installed'),'ok');
   for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await (await fetch('/api/status')).json();if(s.version===d.v){location.reload();return}}catch{}}
-  toast('El servidor aún no ha vuelto; recarga la página en un momento.','err')}),
+  toast(tx('upd.notback'),'err')}),
 whnew:()=>whModal(null),
 whedit:(d)=>{const w=(S.whs||[]).find(x=>x.id==d.id);if(w)whModal(w)},
 whsave:safe(async(d)=>{
   const b={name:$('#w-n').value,url:$('#w-u').value,events:$$('.we:checked').map(x=>x.value),enabled:$('#w-e').checked},s=$('#w-s').value;
   if(d.id){if(s)b.secret=s;else if($('#w-ns')&&$('#w-ns').checked)b.secret='';await jpost(`/api/webhooks/${d.id}`,b,'PUT')}
   else{b.secret=s;await jpost('/api/webhooks',b)}
-  mclose();toast('Guardado','ok');renderAjustes()}),
-whtest:safe(async(d)=>{const r=await jpost(`/api/webhooks/${d.id}/test`);toast(r.ok?`Entregado (HTTP ${r.status})`:`No se pudo entregar: ${r.error}`,r.ok?'ok':'err');renderAjustes()}),
-whdel:safe(async(d)=>{if(await ask(`¿Borrar el webhook «${d.n}»?`,{ok:'Borrar',bad:true})){await jpost(`/api/webhooks/${d.id}`,undefined,'DELETE');renderAjustes()}}),
-bkmake:safe(async()=>{await jpost('/api/backups');toast('Copia creada','ok');renderAjustes()}),
-bkdel:safe(async(d)=>{if(await ask('¿Borrar esta copia?',{ok:'Borrar',bad:true})){await jpost(`/api/backups/${d.n}`,undefined,'DELETE');renderAjustes()}}),
-bkrest:safe(async(d)=>{if(await ask('¿Restaurar esta copia?',{sub:'Se sustituirán TODOS los datos actuales por los de la copia.',ok:'Restaurar',bad:true})){await jpost(`/api/backups/${d.n}/restore`);location.reload()}}),
+  mclose();toast(tx('toast.saved'),'ok');renderAjustes()}),
+whtest:safe(async(d)=>{const r=await jpost(`/api/webhooks/${d.id}/test`);toast(r.ok?tx('wh.delivered',{s:r.status}):tx('wh.fail',{e:r.error}),r.ok?'ok':'err');renderAjustes()}),
+whdel:safe(async(d)=>{if(await ask(tx('wh.delq',{n:d.n}),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/webhooks/${d.id}`,undefined,'DELETE');renderAjustes()}}),
+bkmake:safe(async()=>{await jpost('/api/backups');toast(tx('bk.created'),'ok');renderAjustes()}),
+bkdel:safe(async(d)=>{if(await ask(tx('bk.delq'),{ok:tx('btn.delete'),bad:true})){await jpost(`/api/backups/${d.n}`,undefined,'DELETE');renderAjustes()}}),
+bkrest:safe(async(d)=>{if(await ask(tx('bk.restq'),{sub:tx('bk.restsub'),ok:tx('btn.restore'),bad:true})){await jpost(`/api/backups/${d.n}/restore`);location.reload()}}),
 };
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=A[t.dataset.act];if(f){f(t.dataset,t,e)}});
 document.addEventListener('change',async e=>{
-  if(e.target.id==='bkf'){const f=e.target.files[0];if(!f)return;if(!await ask(`¿Restaurar desde ${f.name}?`,{sub:'Se sustituirán TODOS los datos actuales.',ok:'Restaurar',bad:true})){e.target.value='';return}
+  if(e.target.id==='bkf'){const f=e.target.files[0];if(!f)return;if(!await ask(tx('bk.fileq',{f:f.name}),{sub:tx('bk.filesub'),ok:tx('btn.restore'),bad:true})){e.target.value='';return}
     const r=await fetch('/api/backup/restore',{method:'POST',body:f});if(r.ok)location.reload();else{toast(await r.text(),'err');e.target.value=''}}
 });
 $('#q').addEventListener('input',e=>{S.q=e.target.value;if(S.view==='canales')renderList();else if(S.view==='guia')renderGuia()});
@@ -896,6 +1849,7 @@ function startTimers(){
   setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecList();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{await loadNow();if(S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||''))renderList();if(S.view==='guia')renderGuia()}catch{}},60000);
 }
+applyI18n();
 init();
 </script>
 </body></html>
