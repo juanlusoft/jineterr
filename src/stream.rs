@@ -14,6 +14,72 @@ pub fn client() -> reqwest::Client {
     reqwest::Client::builder().user_agent(UA).timeout(Duration::from_secs(15)).build().unwrap()
 }
 
+/// Cliente HTTP con el User-Agent de la cuenta (o el de navegador por defecto).
+pub fn client_ua(ua: Option<&str>) -> reqwest::Client {
+    reqwest::Client::builder().user_agent(ua.unwrap_or(UA)).timeout(Duration::from_secs(15)).build().unwrap()
+}
+
+/// Valida el User-Agent de una cuenta: vacío = ninguno; máximo 256 caracteres y sin caracteres de control.
+pub fn clean_user_agent(ua: &str) -> Result<Option<String>, String> {
+    let ua = ua.trim();
+    if ua.is_empty() {
+        return Ok(None);
+    }
+    if ua.chars().count() > 256 {
+        return Err("el User-Agent no puede pasar de 256 caracteres".into());
+    }
+    if ua.chars().any(|c| c.is_control()) {
+        return Err("el User-Agent no puede llevar caracteres de control".into());
+    }
+    Ok(Some(ua.to_string()))
+}
+
+/// Perfil de stream de un canal. Es un enumerado cerrado: no hay líneas de comando definidas por el usuario.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+    /// Copia directa de los códecs (`-c copy`).
+    #[default]
+    Copy,
+    /// Vídeo H.264 y audio AAC: para orígenes que los reproductores no decodifican.
+    Transcode,
+    /// Vídeo copiado y audio recodificado a AAC (arregla AC3/EAC3).
+    Audio,
+}
+
+impl Profile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Profile::Copy => "copy",
+            Profile::Transcode => "transcode",
+            Profile::Audio => "audio",
+        }
+    }
+    /// Valor guardado en la base de datos; lo desconocido cae en `copy`.
+    pub fn parse(s: &str) -> Profile {
+        match s {
+            "transcode" => Profile::Transcode,
+            "audio" => Profile::Audio,
+            _ => Profile::Copy,
+        }
+    }
+    /// Opciones de códec de ffmpeg del perfil.
+    pub fn codec_args(self) -> &'static [&'static str] {
+        match self {
+            Profile::Copy => &["-c", "copy"],
+            Profile::Audio => &["-c:v", "copy", "-c:a", "aac", "-b:a", "128k"],
+            Profile::Transcode => &["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-b:a", "128k"],
+        }
+    }
+}
+
+/// Ajustes de la fuente al arrancar ffmpeg: User-Agent de la cuenta y perfil del canal.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opts {
+    pub user_agent: Option<String>,
+    pub profile: Profile,
+}
+
 pub fn client_long() -> reqwest::Client {
     reqwest::Client::builder().user_agent(UA).timeout(Duration::from_secs(180)).build().unwrap()
 }
@@ -217,9 +283,14 @@ pub enum Format {
 
 /// Con clave: DASH + ClearKey (FIFO y alimentadores). Sin clave: ffmpeg lee la URL directamente y remuxa.
 pub async fn start(url: &str, key: Option<&str>, stdout: Stdio, fmt: Format) -> Result<Running, String> {
+    start_with(url, key, stdout, fmt, &Opts::default()).await
+}
+
+/// Como `start`, con el User-Agent de la cuenta y el perfil del canal.
+pub async fn start_with(url: &str, key: Option<&str>, stdout: Stdio, fmt: Format, opts: &Opts) -> Result<Running, String> {
     match key {
-        Some(k) => start_clearkey(url, k, stdout, fmt).await,
-        None => start_plain(url, stdout, fmt),
+        Some(k) => start_clearkey(url, k, stdout, fmt, opts).await,
+        None => start_plain(url, stdout, fmt, opts),
     }
 }
 
@@ -236,16 +307,18 @@ pub fn plain_scheme(url: &str) -> Result<String, String> {
 }
 
 /// Argumentos de ffmpeg para la ruta directa. La URL va como argumento suelto tras `-i` (nunca por un shell).
-pub fn plain_args(url: &str, fmt: Format) -> Result<Vec<String>, String> {
+pub fn plain_args(url: &str, fmt: Format, opts: &Opts) -> Result<Vec<String>, String> {
     let scheme = plain_scheme(url)?;
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", PLAIN_WHITELIST].iter().map(|s| s.to_string()).collect();
     // Estas opciones solo existen en el protocolo http: con rtsp/udp ffmpeg se negaría a abrir la entrada.
     if scheme == "http" || scheme == "https" {
-        a.extend(["-user_agent", UA, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"].iter().map(|s| s.to_string()));
+        a.extend(["-user_agent", opts.user_agent.as_deref().unwrap_or(UA), "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"].iter().map(|s| s.to_string()));
     }
     a.push("-i".into());
     a.push(url.to_string());
-    a.extend(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"].iter().map(|s| s.to_string()));
+    a.extend(["-map", "0:v:0?", "-map", "0:a:0?"].iter().map(|s| s.to_string()));
+    a.extend(opts.profile.codec_args().iter().map(|s| s.to_string()));
+    a.extend(["-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"].iter().map(|s| s.to_string()));
     a.extend(
         match fmt {
             Format::Ts => ["-f", "mpegts"].as_slice(),
@@ -258,8 +331,8 @@ pub fn plain_args(url: &str, fmt: Format) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-fn start_plain(url: &str, stdout: Stdio, fmt: Format) -> Result<Running, String> {
-    let args = plain_args(url, fmt)?;
+fn start_plain(url: &str, stdout: Stdio, fmt: Format, opts: &Opts) -> Result<Running, String> {
+    let args = plain_args(url, fmt, opts)?;
     let child = Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::null())
@@ -271,8 +344,8 @@ fn start_plain(url: &str, stdout: Stdio, fmt: Format) -> Result<Running, String>
     Ok(Running { child, stats: Default::default(), _guard: None, dir: None })
 }
 
-async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format) -> Result<Running, String> {
-    let http = client();
+async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format, opts: &Opts) -> Result<Running, String> {
+    let http = client_ua(opts.user_agent.as_deref());
     let streams = Source::fetch(&http, url).await?;
     let stats: Arc<Stats> = Default::default();
     let src = Source { http, url: url.to_string(), cur: Arc::new(Mutex::new(streams)), stats: stats.clone(), last_refresh: Arc::new(Mutex::new(std::time::Instant::now())) };
@@ -302,7 +375,9 @@ async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format) -> Res
         .args(&kargs)
         .args(["-f", "mp4", "-i"])
         .arg(&af)
-        .args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"])
+        .args(["-map", "0:v:0", "-map", "1:a:0"])
+        .args(opts.profile.codec_args())
+        .args(["-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"])
         .args(match fmt {
             Format::Ts => ["-f", "mpegts"].as_slice(),
             Format::Mp4 => ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof"].as_slice(),
@@ -363,16 +438,66 @@ mod tests {
     }
     #[test]
     fn plain_args_by_protocol() {
-        let a = plain_args("http://h/x.ts", Format::Ts).unwrap();
+        let a = plain_args("http://h/x.ts", Format::Ts, &Opts::default()).unwrap();
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert_eq!(a[i + 1], "http://h/x.ts");
         assert!(a.iter().position(|x| x == "-reconnect").unwrap() < i, "opción de entrada");
         assert!(a.iter().position(|x| x == "-protocol_whitelist").unwrap() < i);
         assert!(a.contains(&UA.to_string()));
         assert_eq!(&a[a.len() - 3..], ["-f", "mpegts", "pipe:1"]);
-        let r = plain_args("rtsp://cam/1", Format::Mp4).unwrap();
+        let r = plain_args("rtsp://cam/1", Format::Mp4, &Opts::default()).unwrap();
         assert!(!r.iter().any(|x| x.starts_with("-reconnect") || x == "-user_agent"), "solo para http");
         assert!(r.iter().any(|x| x == "frag_keyframe+empty_moov+default_base_moof"));
-        assert!(plain_args("file:///etc/passwd", Format::Ts).is_err());
+        assert!(plain_args("file:///etc/passwd", Format::Ts, &Opts::default()).is_err());
+    }
+    fn pos(a: &[String], x: &str) -> usize {
+        a.iter().position(|v| v == x).unwrap()
+    }
+    #[test]
+    fn plain_args_per_profile() {
+        let arg = |p: Profile| plain_args("http://h/x.ts", Format::Ts, &Opts { user_agent: None, profile: p }).unwrap();
+        let copy = arg(Profile::Copy);
+        assert_eq!(&copy[pos(&copy, "-c")..pos(&copy, "-c") + 2], ["-c", "copy"]);
+        let audio = arg(Profile::Audio);
+        assert!(!audio.contains(&"-c".to_string()));
+        assert_eq!(&audio[pos(&audio, "-c:v")..pos(&audio, "-c:v") + 4], ["-c:v", "copy", "-c:a", "aac"]);
+        let tr = arg(Profile::Transcode);
+        assert_eq!(&tr[pos(&tr, "-c:v")..pos(&tr, "-c:v") + 3], ["-c:v", "libx264", "-preset"]);
+        assert!(tr.contains(&"veryfast".to_string()) && tr.contains(&"aac".to_string()));
+        for a in [&copy, &audio, &tr] {
+            // el códec va entre los -map y las opciones de salida, y la URL sigue siendo un argumento suelto
+            assert!(pos(a, "-i") < pos(a, "-map") && pos(a, "-map") < pos(a, "-muxdelay"));
+            assert_eq!(a[pos(a, "-i") + 1], "http://h/x.ts");
+            assert_eq!(&a[a.len() - 3..], ["-f", "mpegts", "pipe:1"]);
+        }
+    }
+    #[test]
+    fn plain_args_user_agent() {
+        let o = Opts { user_agent: Some("VLC/3.0".into()), profile: Profile::Copy };
+        let a = plain_args("https://h/x.m3u8", Format::Ts, &o).unwrap();
+        assert_eq!(a[pos(&a, "-user_agent") + 1], "VLC/3.0");
+        assert!(!a.contains(&UA.to_string()));
+        assert!(pos(&a, "-user_agent") < pos(&a, "-i"));
+        let r = plain_args("udp://@239.0.0.1:1234", Format::Ts, &o).unwrap();
+        assert!(!r.contains(&"-user_agent".to_string()), "solo http/https");
+    }
+    #[test]
+    fn user_agent_validation() {
+        assert_eq!(clean_user_agent("  VLC/3.0 ").unwrap().as_deref(), Some("VLC/3.0"));
+        assert_eq!(clean_user_agent("   ").unwrap(), None);
+        assert!(clean_user_agent(&"a".repeat(256)).is_ok());
+        assert!(clean_user_agent(&"a".repeat(257)).is_err());
+        assert!(clean_user_agent("a\r\nHost: x").is_err());
+        assert!(clean_user_agent("a\0b").is_err());
+    }
+    #[test]
+    fn profile_roundtrip() {
+        for p in [Profile::Copy, Profile::Transcode, Profile::Audio] {
+            assert_eq!(Profile::parse(p.as_str()), p);
+            assert_eq!(serde_json::to_string(&p).unwrap(), format!("\"{}\"", p.as_str()));
+            assert_eq!(serde_json::from_str::<Profile>(&format!("\"{}\"", p.as_str())).unwrap(), p);
+        }
+        assert_eq!(Profile::parse("rm -rf"), Profile::Copy);
+        assert!(serde_json::from_str::<Profile>("\"-vf evil\"").is_err());
     }
 }

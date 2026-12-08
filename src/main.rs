@@ -427,8 +427,8 @@ async fn list(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<C
     Json(chans)
 }
 
-async fn fetch_text(url: &str) -> Result<String, ApiErr> {
-    let raw = fetch_limited(stream::client(), url, MAX_M3U_BYTES).await?;
+async fn fetch_text(url: &str, ua: Option<&str>) -> Result<String, ApiErr> {
+    let raw = fetch_limited(stream::client_ua(ua), url, MAX_M3U_BYTES).await?;
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
@@ -446,9 +446,18 @@ async fn sync(a: &App, id: i64, text: String) -> Result<SyncResult, ApiErr> {
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
-async fn accounts(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<Vec<Account>>, ApiErr> {
+/// Cuenta con las conexiones que tiene ahora abiertas hacia su origen.
+#[derive(serde::Serialize)]
+struct AccountOut {
+    #[serde(flatten)]
+    acc: Account,
+    in_use: usize,
+}
+
+async fn accounts(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<Vec<AccountOut>>, ApiErr> {
     admin(&u)?; // las URL de las listas suelen llevar el usuario y la contraseña del operador
-    Ok(Json(a.db.accounts()))
+    let usage = a.hub.account_usage();
+    Ok(Json(a.db.accounts().into_iter().map(|acc| AccountOut { in_use: usage.get(&acc.id).copied().unwrap_or(0), acc }).collect()))
 }
 
 #[derive(Deserialize)]
@@ -458,19 +467,25 @@ struct NewAccount {
     text: Option<String>,
     #[serde(default)]
     refresh_hours: i64,
+    /// Máximo de streams simultáneos (0 = sin límite).
+    #[serde(default)]
+    max_streams: i64,
+    user_agent: Option<String>,
 }
 
 async fn add_account(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<NewAccount>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
+    let ua = jineterr::db::check_account_opts(Some(b.max_streams), b.user_agent.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let text = match (&b.text, &b.url) {
         (Some(t), _) => t.clone(),
-        (None, Some(u)) => fetch_text(u).await?,
+        (None, Some(u)) => fetch_text(u, ua.as_deref()).await?,
         _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
     };
     if parse_m3u(&text).is_empty() {
         return Err((StatusCode::BAD_REQUEST, "no se encontraron canales en la lista".into()));
     }
     let id = a.db.add_account(&b.name, b.url.as_deref(), b.refresh_hours);
+    a.db.set_account_opts(id, b.max_streams, ua.as_deref());
     let r = sync(&a, id, text).await?;
     Ok(Json(serde_json::json!({ "id": id, "result": r })))
 }
@@ -479,8 +494,24 @@ async fn refresh_account(State(a): State<App>, Extension(u): Extension<User>, Pa
     admin(&u)?;
     let acc = a.db.account(id).ok_or((StatusCode::NOT_FOUND, "cuenta no encontrada".into()))?;
     let url = acc.url.ok_or((StatusCode::BAD_REQUEST, "la cuenta no tiene URL (lista pegada)".into()))?;
-    let text = fetch_text(&url).await?;
+    let text = fetch_text(&url, acc.user_agent.as_deref()).await?;
     Ok(Json(sync(&a, id, text).await?))
+}
+
+/// Edita una cuenta: nombre, intervalo de refresco, límite de streams y User-Agent (solo lo indicado).
+async fn update_account(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(mut p): Json<jineterr::db::AccountPatch>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    if p.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err((StatusCode::BAD_REQUEST, "el nombre no puede estar vacío".into()));
+    }
+    if p.refresh_hours.is_some_and(|h| h < 0) {
+        return Err((StatusCode::BAD_REQUEST, "las horas de refresco no pueden ser negativas".into()));
+    }
+    let ua = jineterr::db::check_account_opts(p.max_streams, p.user_agent.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if p.user_agent.is_some() {
+        p.user_agent = Some(ua.unwrap_or_default());
+    }
+    if a.db.update_account(id, &p) { Ok(StatusCode::NO_CONTENT) } else { Err((StatusCode::NOT_FOUND, "cuenta no encontrada".into())) }
 }
 
 /// Vuelve a sincronizar una cuenta de texto pegado con un M3U nuevo (cuerpo = el texto).
@@ -1160,7 +1191,8 @@ async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
         Ok(g) => g,
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
     };
-    match stream::start(&url, ch.key.as_deref(), Stdio::piped(), fmt).await {
+    let opts = stream::Opts { user_agent: a.db.account(ch.account_id).and_then(|x| x.user_agent), profile: ch.profile };
+    match stream::start_with(&url, ch.key.as_deref(), Stdio::piped(), fmt, &opts).await {
         Ok(mut run) => {
             let out = run.child.stdout.take().unwrap();
             let body = Body::from_stream(KeepRun { inner: tokio_util::io::ReaderStream::new(out), _run: run, _g: Some(guard) });
@@ -1449,7 +1481,7 @@ async fn main() {
         .route("/api/sources/{id}", axum::routing::delete(delete_source))
         .route("/api/sources/{id}/promote", post(promote_source))
         .route("/api/accounts", get(accounts).post(add_account))
-        .route("/api/accounts/{id}", axum::routing::delete(delete_account))
+        .route("/api/accounts/{id}", axum::routing::delete(delete_account).put(update_account))
         .route("/api/accounts/{id}/refresh", post(refresh_account))
         .route("/api/accounts/{id}/text", post(resync_text).layer(axum::extract::DefaultBodyLimit::max(32 << 20)))
         .route("/api/channels/{id}/guide", get(guide))
@@ -1512,7 +1544,7 @@ async fn auto_refresh(a: App) {
         for acc in a.db.accounts() {
             let due = acc.refresh_hours > 0 && acc.last_refresh + acc.refresh_hours * 3600 <= jineterr::db::now();
             if let (true, Some(url)) = (due, acc.url.as_deref()) {
-                match fetch_text(url).await {
+                match fetch_text(url, acc.user_agent.as_deref()).await {
                     Ok(t) => {
                         let _ = sync(&a, acc.id, t).await;
                     }
