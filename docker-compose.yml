@@ -1,0 +1,29 @@
+services:
+  jineterr:
+    image: jineterr:latest          # cargada con `docker load` (ver README)
+    container_name: jineterr
+    restart: unless-stopped
+
+    # Red del host: necesaria para que Plex descubra el sintonizador solo
+    # (HDHomeRun por UDP 65001 + SSDP por UDP 1900, y el puerto 80 que Plex
+    # espera). El panel queda en http://IP-DEL-HOST:9192
+    network_mode: host
+
+    # Alternativa sin red del host (Docker Desktop en Windows/macOS, o si no
+    # usas el descubrimiento automático). Comenta `network_mode` y descomenta:
+    # ports:
+    #   - "9192:9192"
+
+    volumes:
+      - ./data:/data                # jineterr.db, clearkey.db, copias, grabaciones, timeshift
+
+    # Los argumentos sustituyen al CMD de la imagen. Añade
+    # "--timeshift-minutes", "30" para activar el timeshift (minutos de búfer).
+    command: ["--port", "9192", "--data", "/data"]
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9192/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
