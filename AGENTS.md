@@ -1,6 +1,6 @@
 # Guía para agentes
 
-Instrucciones para cualquier agente que trabaje en este repositorio (compilar, probar o implementar fases del plan).
+Instrucciones para cualquier agente que trabaje en este repositorio (compilar, probar o implementar cambios).
 
 ## Qué es
 
@@ -9,7 +9,7 @@ Jineterr es un servidor IPTV autoalojado: un solo binario en Rust (edición 2024
 - Código: `src/` (axum 0.8, tokio, rusqlite con SQLite incluido, reqwest con rustls).
 - Interfaz: un único archivo, `static/index.html` (JavaScript sin framework), embebido en el binario.
 - Solo Unix (usa `mkfifo` y señales de Unix): no compila en Windows.
-- Plan de trabajo y estado de cada fase: [PLAN.md](PLAN.md). API HTTP: [docs/API.md](docs/API.md).
+- API HTTP: [docs/API.md](docs/API.md).
 
 ## Compilar y probar
 
@@ -33,7 +33,7 @@ Una prueba de humo del binario: arrancarlo con `--port 9192 --data /tmp/jineterr
 
 ## Normas
 
-- Cada fase va en su rama (`feat/...`) a partir de `main`. No se empuja a `main` ni se crean etiquetas: la fusión y las versiones las hace quien revisa.
+- Cada cambio va en su rama (`feat/...`) a partir de `main`. No se empuja a `main` ni se crean etiquetas: la fusión y las versiones las hace quien revisa.
 - Solo se fusiona con `cargo test --locked` en verde. La CI (`.github/workflows/ci.yml`) lo ejecuta en cada rama.
 - Si se añade o actualiza una dependencia, `Cargo.lock` va en el mismo commit.
 - Comentarios y textos de cara al usuario, en español, con el estilo del código existente.
@@ -55,10 +55,7 @@ Al terminar una tarea, dejar en la rama (y en el mensaje del commit o en la desc
 
 ## Verificación pendiente con streams reales
 
-Hasta ahora todo se ha comprobado con pruebas unitarias y un flujo sintético. Queda por probar en un servidor en marcha:
+Comprobado en un servidor en marcha: proxy con y sin ClearKey, failover, perfiles de stream, límite por cuenta, timeshift, catch-up, grabaciones y el botón de actualización. Queda por probar:
 
-- canales sin ClearKey a través del proxy (HLS y MPEG-TS por HTTP), con failover entre fuentes;
-- perfiles de stream `audio` y `transcode`;
-- límite de conexiones por cuenta;
-- el botón de actualización (descarga, sustitución del binario y reinicio);
+- la API Xtream con una aplicación cliente real;
 - la imagen `ghcr.io/juanlusoft/jineterr:latest` en arm64.
