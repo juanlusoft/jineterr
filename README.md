@@ -118,7 +118,7 @@ Para canales ClearKey usa tu lista original con los `#KODIPROP`. No hay importad
 Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que tengas derecho de acceso.
 
 ## Qué no hace
-VOD/series (Xtream), plugins, DASH sin `SegmentTimeline`,
+VOD/series de Xtream (solo TV en directo), plugins, DASH sin `SegmentTimeline`,
 DRM que no sea ClearKey de clave única, transcodificación, multiusuario con límites por usuario.
 
 ## Desarrollo

@@ -9,6 +9,7 @@ pub mod hub;
 pub mod recorder;
 pub mod catchup;
 pub mod hdhr;
+pub mod xtream;
 pub mod ssdp;
 pub mod cenc;
 pub mod update;
