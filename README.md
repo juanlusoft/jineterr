@@ -4,11 +4,14 @@ Servidor IPTV en Rust centrado en canales **DASH con cifrado ClearKey** (`#KODIP
 Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están en «Qué no hace».
 
 ## Qué hace
-- **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales: `KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
+- **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales, una o varias: `KID:KEY,KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive en hexadecimal o base64url, `drm_legacy`/`drm` de Kodi 21; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
   `tvg-id`, `tvg-chno`, logo y grupo. Al refrescar conserva tus ediciones.
 - **Canales**: renombrar, grupo, número, logo, activar/desactivar, reordenar, ID de EPG manual.
-- **ClearKey**: baja los segmentos DASH, los descifra (AES-CTR/CENC, en Rust) y los pasa a ffmpeg ya en claro para entregar MPEG-TS (`/stream/N`) o MP4 para el navegador (`/play/N`).
-  Si un stream usara otro esquema, descifra ffmpeg como respaldo (`JINETERR_NATIVE_CENC=0` fuerza ese modo).
+- **ClearKey**: baja los segmentos DASH, los descifra en Rust y los pasa a ffmpeg ya en claro para entregar MPEG-TS (`/stream/N`) o MP4 para el navegador (`/play/N`).
+  Esquemas `cenc` (AES-CTR), `cbcs` (AES-CBC con patrón e IV constante) y `cbc1`. Con varias claves, cada pista usa la de su KID
+  (`tenc` del init o `default_KID` del MPD; también los grupos `seig` de cada fragmento); si falta la de un KID, el canal no arranca y el error lo nombra.
+  `cbcs`, `cbc1` y las varias claves están comprobados con fragmentos sintéticos y los vectores NIST de AES, aún no con un proveedor real.
+  Si un stream usara otro esquema (`cens`), descifra ffmpeg como respaldo, con la clave del KID de cada pista (`JINETERR_NATIVE_CENC=0` fuerza ese modo).
 - **Varias fuentes por canal**: añade MPDs alternativos a mano o fusiona duplicados por nombre (🔀). Si la principal falla,
   el proxy prueba la siguiente y aparta la caída 90 s. Solo aplica a fuentes con clave ClearKey.
 - **Proxy compartido**: un solo ffmpeg por canal aunque lo vean varios clientes; se cierra 8 s después del último.
@@ -119,7 +122,7 @@ Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que 
 
 ## Qué no hace
 VOD/series (Xtream), plugins, DASH sin `SegmentTimeline`,
-DRM que no sea ClearKey de clave única, transcodificación, multiusuario con límites por usuario.
+DRM que no sea ClearKey (Widevine, PlayReady), el esquema `cens` en Rust (lo descifra ffmpeg), transcodificación, multiusuario con límites por usuario.
 
 ## Desarrollo
 `cargo test`. Cada push pasa los tests en GitHub Actions. Para probar de extremo a extremo hay scripts en `scripts/`:

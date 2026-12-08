@@ -106,12 +106,18 @@ pub struct Stats {
     pub native_cenc: std::sync::atomic::AtomicBool,
 }
 
-/// Descifrado CENC propio de una pista: `init` ya en claro, clave y tamaño de IV.
+/// Descifrado propio de una pista: `init` ya en claro, claves del canal y datos de cifrado de la pista.
 #[derive(Clone)]
 struct Native {
-    key: [u8; 16],
+    keys: Arc<crate::cenc::KeySet>,
     init: Vec<u8>,
     info: crate::cenc::TrackInfo,
+}
+
+/// Cómo se descifra una pista: aquí (`native`) o en ffmpeg con `key_hex` (la clave de su KID).
+struct Prep {
+    native: Option<Native>,
+    key_hex: String,
 }
 
 #[derive(Clone)]
@@ -202,7 +208,7 @@ async fn feed(src: Source, video: bool, fifo: String, stop: CancellationToken, n
                     src.stats.slow_fetches.fetch_add(1, Ordering::Relaxed);
                 }
                 let data: Vec<u8> = match &native {
-                    Some(n) => match crate::cenc::decrypt_segment(&b, &n.key, n.info) {
+                    Some(n) => match crate::cenc::decrypt_segment_keys(&b, &n.keys, n.info) {
                         Ok(d) => d,
                         Err(e) => {
                             // Un segmento ilegible se salta (a lo sumo se nota una imagen rota hasta el siguiente fotograma clave).
@@ -349,6 +355,8 @@ async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format, opts: 
     let streams = Source::fetch(&http, url).await?;
     let stats: Arc<Stats> = Default::default();
     let src = Source { http, url: url.to_string(), cur: Arc::new(Mutex::new(streams)), stats: stats.clone(), last_refresh: Arc::new(Mutex::new(std::time::Instant::now())) };
+    let keys = Arc::new(crate::cenc::KeySet::parse(key)?);
+    let (pv, pa) = prepare(&src, &keys).await?;
     let dir = std::env::temp_dir().join(format!("jineterr-{}-{}", std::process::id(), rand_id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let (vf, af) = (dir.join("v"), dir.join("a"));
@@ -358,21 +366,21 @@ async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format, opts: 
             return Err("mkfifo falló".into());
         }
     }
-    let dec = key.rsplit(':').next().unwrap_or(key).to_string();
-    let (nv, na) = native_setup(&src, key).await;
-    let native = nv.is_some() && na.is_some();
+    let native = pv.native.is_some() && pa.native.is_some();
     stats.native_cenc.store(native, Ordering::Relaxed);
     let token = CancellationToken::new();
-    tokio::spawn(feed(src.clone(), true, vf.to_string_lossy().into(), token.clone(), nv));
-    tokio::spawn(feed(src, false, af.to_string_lossy().into(), token.clone(), na));
-    // Con descifrado propio ffmpeg recibe MP4 en claro (y su memoria no crece); si no, descifra él.
-    let kargs: Vec<&str> = if native { vec![] } else { vec!["-decryption_key", &dec] };
+    tokio::spawn(feed(src.clone(), true, vf.to_string_lossy().into(), token.clone(), pv.native));
+    tokio::spawn(feed(src, false, af.to_string_lossy().into(), token.clone(), pa.native));
+    // Con descifrado propio ffmpeg recibe MP4 en claro (y su memoria no crece); si no, descifra él,
+    // con la clave del KID de cada pista (`-decryption_key` es una opción de cada entrada).
+    let vargs: Vec<&str> = if native { vec![] } else { vec!["-decryption_key", &pv.key_hex] };
+    let aargs: Vec<&str> = if native { vec![] } else { vec!["-decryption_key", &pa.key_hex] };
     let child = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error"])
-        .args(&kargs)
+        .args(&vargs)
         .args(["-f", "mp4", "-i"])
         .arg(&vf)
-        .args(&kargs)
+        .args(&aargs)
         .args(["-f", "mp4", "-i"])
         .arg(&af)
         .args(["-map", "0:v:0", "-map", "1:a:0"])
@@ -392,31 +400,54 @@ async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format, opts: 
     Ok(Running { child, stats, _guard: Some(token.drop_guard()), dir: Some(dir) })
 }
 
-/// Prepara el descifrado propio de las dos pistas. `None` si no se puede (esquema distinto de `cenc`, clave
-/// que no es AES-128…): entonces descifra ffmpeg, como antes. Se desactiva con `JINETERR_NATIVE_CENC=0`.
-async fn native_setup(src: &Source, key: &str) -> (Option<Native>, Option<Native>) {
-    if std::env::var("JINETERR_NATIVE_CENC").is_ok_and(|v| v == "0") {
-        return (None, None);
-    }
-    let Some(k) = crate::cenc::parse_key(key) else { return (None, None) };
+/// Elige la clave de cada pista (vídeo, audio) por su KID —el del `tenc` del init o, si no, el
+/// `default_KID` del MPD— y prepara el descifrado propio. Con varias claves y un KID sin clave, error.
+/// El descifrado propio se usa solo si vale para las dos pistas (esquema `cenc`/`cbcs`/`cbc1`, clave
+/// AES-128…); si no, descifra ffmpeg, como antes. Se desactiva con `JINETERR_NATIVE_CENC=0`.
+async fn prepare(src: &Source, keys: &Arc<crate::cenc::KeySet>) -> Result<(Prep, Prep), String> {
+    let disabled = std::env::var("JINETERR_NATIVE_CENC").is_ok_and(|v| v == "0");
     let mut res = Vec::new();
     for video in [true, false] {
         let tr = src.track(video);
-        let one = async {
-            let b = src.http.get(&tr.init).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
-            crate::cenc::strip_init(&b).map(|(init, info)| Native { key: k, init, info })
+        let what = if video { "vídeo" } else { "audio" };
+        let raw = match src.http.get(&tr.init).send().await.and_then(|r| r.error_for_status()) {
+            Ok(r) => r.bytes().await.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = &raw {
+            eprintln!("[jineterr] init de {what}: {e}");
         }
-        .await;
-        match one {
-            Ok(n) => res.push(Some(n)),
-            Err(e) => {
-                eprintln!("[jineterr] descifrado propio no disponible ({e}); descifra ffmpeg");
-                return (None, None);
-            }
-        }
+        let raw = raw.ok();
+        let kid = raw.as_deref().and_then(crate::cenc::init_kid).filter(|k| *k != [0u8; 16]).or(tr.default_kid);
+        let key = keys.for_kid(kid.as_ref()).map_err(|e| format!("{e} (pista de {what})"))?;
+        let key_hex = crate::cenc::hex(key);
+        let native = match raw.as_deref() {
+            Some(b) if !disabled => match crate::cenc::strip_init(b) {
+                Ok((init, mut info)) if key.len() == 16 => {
+                    if let Some(k) = kid {
+                        info.kid = k;
+                    }
+                    Some(Native { keys: keys.clone(), init, info })
+                }
+                Ok(_) => {
+                    eprintln!("[jineterr] la clave de {what} no es AES-128; descifra ffmpeg");
+                    None
+                }
+                Err(e) => {
+                    eprintln!("[jineterr] descifrado propio no disponible ({e}); descifra ffmpeg");
+                    None
+                }
+            },
+            _ => None,
+        };
+        res.push(Prep { native, key_hex });
     }
-    let a = res.pop().unwrap();
-    (res.pop().unwrap(), a)
+    let (Some(mut a), Some(mut v)) = (res.pop(), res.pop()) else { return Err("pistas no preparadas".into()) };
+    if v.native.is_none() || a.native.is_none() {
+        v.native = None;
+        a.native = None;
+    }
+    Ok((v, a))
 }
 
 fn rand_id() -> u64 {

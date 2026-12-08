@@ -17,6 +17,8 @@ pub struct Track {
     pub times: Vec<(u64, u64)>,
     pub base: String,
     pub query: String,
+    /// `cenc:default_KID` del `ContentProtection` (de la Representation o, si no, del AdaptationSet).
+    pub default_kid: Option<[u8; 16]>,
 }
 
 impl Track {
@@ -246,6 +248,23 @@ pub fn parse_iso_duration(s: &str) -> Option<f64> {
     Some(total)
 }
 
+/// `default_KID` (UUID, con o sin guiones) del primer `ContentProtection` hijo de `node` que lo lleve.
+/// Se busca por nombre local: el prefijo (`cenc:`) varía de un MPD a otro.
+fn default_kid(node: roxmltree::Node) -> Option<[u8; 16]> {
+    node.children().filter(|n| n.has_tag_name("ContentProtection")).find_map(|cp| {
+        let v = cp.attributes().find(|a| a.name() == "default_KID")?.value();
+        let h: Vec<u8> = v.trim().bytes().filter(|c| *c != b'-').collect();
+        if h.len() != 32 || !h.iter().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut k = [0u8; 16];
+        for (i, pair) in h.chunks_exact(2).enumerate() {
+            k[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+        }
+        Some(k)
+    })
+}
+
 fn attr_u64(n: roxmltree::Node, a: &str) -> Result<Option<u64>> {
     match n.attribute(a) {
         None => Ok(None),
@@ -418,6 +437,7 @@ pub fn parse_mpd_at(xml: &str, final_url: &str, now: f64) -> Result<Streams> {
             times,
             base,
             query: query.clone(),
+            default_kid: default_kid(rep).or_else(|| default_kid(ad)),
         };
         if ct == "audio" {
             let spanish = matches!(ad.attribute("lang").map(|l| l.to_lowercase()), Some(l) if l == "es" || l == "spa" || l.starts_with("es-"));
@@ -453,6 +473,18 @@ mod tests {
         assert_eq!(s.video.next_after(Some(140)), Some(180));
         assert_eq!(segment_url(&s.video, 140), "http://h/p/v-3000-140.m4s?tok=1");
         assert_eq!(s.audio.times.len(), 10);
+    }
+    #[test]
+    fn default_kid_de_content_protection() {
+        let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013"><Period>
+<AdaptationSet contentType="video"><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cbcs" cenc:default_KID="01234567-89AB-cdef-0123-456789abcdef"/><SegmentTemplate initialization="v.mp4" media="v-$Time$.m4s"><SegmentTimeline><S t="0" d="5"/></SegmentTimeline></SegmentTemplate><Representation bandwidth="1"/></AdaptationSet>
+<AdaptationSet contentType="audio"><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" cenc:default_KID="0123"/><SegmentTemplate initialization="a.mp4" media="a-$Time$.m4s"><SegmentTimeline><S t="0" d="5"/></SegmentTimeline></SegmentTemplate><Representation bandwidth="1"><ContentProtection xmlns:x="urn:mpeg:cenc:2013" schemeIdUri="urn:mpeg:dash:mp4protection:2011" x:default_KID="00112233445566778899aabbccddeeff"/></Representation></AdaptationSet>
+</Period></MPD>"#;
+        let s = parse_mpd_at(xml, "http://h/m.mpd", AST).unwrap();
+        assert_eq!(s.video.default_kid, Some([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]));
+        // el de la Representation manda; el del AdaptationSet («0123») no es válido y se ignora
+        assert_eq!(s.audio.default_kid, Some([0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));
+        assert_eq!(parse_mpd_at(MPD, "http://h/m.mpd", AST).unwrap().video.default_kid, None);
     }
     #[test]
     fn join_abs() {

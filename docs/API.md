@@ -394,7 +394,7 @@ Cuerpo (JSON):
 | Campo | Tipo | Obligatorio | Significado |
 |---|---|---|---|
 | `url` | string | sí | Debe empezar por `http://` o `https://`. |
-| `key` | string | no | Clave ClearKey en formato `KID:KEY`. Vacía equivale a no enviarla. |
+| `key` | string | no | Clave ClearKey en formato `KID:KEY`; varias, separadas por comas (`KID:KEY,KID:KEY`), o el JSON de inputstream.adaptive. Vacía equivale a no enviarla. |
 | `label` | string | no | Etiqueta. Por defecto vacía. |
 
 Respuesta:
