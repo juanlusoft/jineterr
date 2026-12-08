@@ -1,0 +1,1439 @@
+# API HTTP de Jineterr
+
+Referencia de la API HTTP del servidor Jineterr. Está escrita a partir del código fuente (`src/main.rs` y los módulos que usa), no del README.
+
+- **URL base:** `http://HOST:9192` (el puerto por defecto es 9192; `--port` lo cambia).
+- **Formato:** JSON, salvo que el endpoint indique otra cosa (HTML, M3U, XMLTV, MPEG-TS, MP4, binarios).
+- **Errores:** el código HTTP con un cuerpo de texto plano que explica el motivo. Algunos endpoints devuelven solo el código, sin cuerpo; en cada uno se indica con «sin cuerpo». Si un cuerpo JSON no tiene la forma esperada, o falta un parámetro obligatorio o tiene un tipo incorrecto, la respuesta la genera el extractor de axum; el código no fija su estado ni su texto.
+- **Tiempos:** los campos de fecha y hora (`start`, `stop`, `last_refresh`, etc.) son enteros en segundos Unix (UTC).
+- **Canales:** `{id}` es el identificador numérico interno del canal, cuenta, fuente, usuario o grabación según el endpoint.
+
+## Autenticación
+
+Las rutas protegidas pasan por el middleware `require_auth`. Acepta tres formas de identificarse, y se prueban en este orden; gana la primera que corresponda a un usuario:
+
+1. **Cookie de sesión** `ck_session=<valor>`. La fijan `POST /api/login` y `POST /api/setup`. Caduca a los 30 días. Es `HttpOnly`, `SameSite=Strict`, `Path=/`, y lleva `Secure` si la petición llegó por HTTPS (según `X-Forwarded-Proto`).
+2. **Cabecera** `Authorization: Bearer TOKEN`.
+3. **Parámetro de consulta** `?token=TOKEN`.
+
+En las formas 2 y 3, `TOKEN` puede ser el token personal del usuario (`api_token`) o un token de sesión. Si ninguna se resuelve a un usuario, la respuesta es `401` con el texto `no autenticado`.
+
+### Token personal
+
+Cada usuario tiene un token personal (`api_token`), que sirve para usar la API sin cookie (por ejemplo, para la playlist de reproductores). Se obtiene con `GET /api/me`. Se puede sustituir por uno nuevo con `POST /api/me/token`; el anterior deja de funcionar.
+
+### Token del HDHomeRun abierto
+
+Cuando el administrador activa el HDHomeRun abierto (`POST /api/hdhr` con `open: true`), existe un token propio del servidor. Solo sirve en dos rutas, `/stream/{id}` y `/xmltv.xml`, y únicamente como parámetro `?token=`. No vale para ninguna otra ruta de la API. Ninguna respuesta JSON lo muestra; aparece dentro de las URL de `/lineup.json` del HDHomeRun abierto. El administrador puede cambiarlo con `POST /api/hdhr` y `regenerate_token: true`.
+
+### Roles
+
+- **Público:** sin autenticación.
+- **Usuario:** cualquier usuario con sesión o token válido.
+- **Administrador:** usuario con `admin = true`. Los endpoints de administrador responden `403` (`solo para administradores`) si el usuario no lo es; los que no tienen cuerpo responden `403` sin texto.
+
+### Cabeceras de proxy
+
+Para construir las URL que se devuelven al cliente (playlist, lineup de HDHomeRun, `address`), el servidor usa `X-Forwarded-Proto` y `X-Forwarded-Host` si existen, y si no, la cabecera `Host`.
+
+---
+
+## Estado y acceso
+
+### GET /
+
+Devuelve la interfaz web (HTML embebido en el binario).
+
+Acceso: público
+
+Respuesta: `text/html`.
+
+### GET /api/status
+
+Indica si hay que crear el primer usuario y la versión del servidor.
+
+Acceso: público
+
+Respuesta:
+
+```json
+{ "setup_needed": false, "version": "1.4.2" }
+```
+
+- `setup_needed`: `true` mientras no exista ningún usuario.
+- `version`: versión del paquete (`CARGO_PKG_VERSION`).
+
+### POST /api/setup
+
+Crea el primer usuario, que siempre es administrador, e inicia sesión. Solo funciona mientras no haya ningún usuario.
+
+Acceso: público (solo si no hay usuarios)
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `username` | string | sí | 1 a 64 caracteres: letras, números o `. _ - @`. |
+| `password` | string | sí | Al menos 6 caracteres y como máximo 256 bytes. |
+
+Respuesta `200` con la cookie `ck_session` y el cuerpo:
+
+```json
+{ "username": "admin", "admin": true }
+```
+
+Errores:
+
+- `409`: `ya hay usuarios configurados`.
+- `400`: `usuario no válido (letras, números, . _ - @)` o `la contraseña debe tener al menos 6 caracteres`.
+
+### POST /api/login
+
+Inicia sesión y devuelve la cookie `ck_session`.
+
+Acceso: público
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `username` | string | sí | Nombre de usuario. |
+| `password` | string | sí | Contraseña. |
+
+Respuesta `200` con la cookie `ck_session` y el cuerpo:
+
+```json
+{ "username": "juan", "admin": true }
+```
+
+Errores:
+
+- `401`: `usuario o contraseña incorrectos`. Un fallo tarda 600 ms en responder. Si el nombre de usuario no tiene un formato válido, la respuesta es la misma (también con 600 ms), pero ese intento no cuenta para el límite.
+- `429`: `demasiados intentos, espera unos minutos`. Límite por la pareja IP + usuario (el nombre se compara en minúsculas): tras 10 fallos, y durante 300 s desde el primer fallo de la ventana, cualquier intento de esa pareja responde `429` sin comprobar la contraseña. Un inicio de sesión correcto borra el contador. La IP es la de la conexión TCP (el servidor no mira `X-Forwarded-For`). Si el registro de intentos está lleno (4096 entradas) y no hay entradas caducadas, las parejas nuevas no se registran.
+
+### POST /api/logout
+
+Cierra la sesión de la cookie, si la hay, y caduca la cookie. No exige sesión.
+
+Acceso: público
+
+Respuesta: `204` sin cuerpo, con `Set-Cookie: ck_session=; Max-Age=0`.
+
+---
+
+## Cuenta propia
+
+### GET /api/me
+
+Datos del usuario de la sesión, incluido su token personal.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+{ "id": 1, "username": "juan", "admin": true, "api_token": "TOKEN", "timeshift_minutes": 60 }
+```
+
+- `timeshift_minutes`: ventana de timeshift con la que arrancó el servidor (`--timeshift-minutes`). `0` si está desactivado.
+
+### POST /api/me/token
+
+Genera un token personal nuevo y sustituye al anterior.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+{ "api_token": "NUEVO_TOKEN" }
+```
+
+### POST /api/me/password
+
+Cambia la contraseña del usuario de la sesión. El código no cierra las demás sesiones abiertas de ese usuario.
+
+Acceso: usuario
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `old` | string | sí | Contraseña actual. |
+| `new` | string | sí | Contraseña nueva (mismas reglas que en `POST /api/setup`). |
+
+Respuesta: `204` sin cuerpo.
+
+Errores:
+
+- `401`: `contraseña actual incorrecta`.
+- `400`: si la nueva no cumple las reglas de contraseña.
+
+---
+
+## Usuarios
+
+### GET /api/users
+
+Lista los usuarios. No incluye el hash de la contraseña ni el token personal.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+[ { "id": 1, "username": "juan", "admin": true }, { "id": 2, "username": "ana", "admin": false } ]
+```
+
+### POST /api/users
+
+Crea un usuario.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `username` | string | sí | Mismas reglas que en `POST /api/setup`. |
+| `password` | string | sí | Mismas reglas que en `POST /api/setup`. |
+| `admin` | boolean | no | Por defecto `false`. |
+
+Respuesta:
+
+```json
+{ "id": 3 }
+```
+
+Errores:
+
+- `400`: usuario o contraseña no válidos.
+- `409`: `el usuario ya existe`.
+
+### DELETE /api/users/{id}
+
+Borra un usuario. Al borrarlo se borran también sus sesiones (clave externa con `ON DELETE CASCADE`).
+
+Acceso: administrador
+
+Respuesta: `204` sin cuerpo.
+
+Errores:
+
+- `400`: `no puedes borrarte a ti mismo`.
+- `404`: sin cuerpo, si el usuario no existe.
+
+### POST /api/users/{id}/password
+
+Cambia la contraseña de cualquier usuario. Solo valida la contraseña (la regla de longitud), no el nombre de usuario.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `password` | string | sí | Nueva contraseña (al menos 6 caracteres, máximo 256 bytes). |
+
+Respuesta: `204` sin cuerpo.
+
+Errores:
+
+- `400`: `la contraseña debe tener al menos 6 caracteres`.
+- `404`: sin cuerpo, si el usuario no existe.
+
+---
+
+## Canales y fuentes
+
+### GET /api/channels
+
+Lista todos los canales, también los desactivados.
+
+Acceso: usuario. Para los usuarios que no son administradores, el campo `url` llega vacío (es la URL de origen, que puede llevar credenciales del operador).
+
+Respuesta (array de canales):
+
+```json
+[
+  {
+    "id": 12,
+    "account_id": 1,
+    "name": "La 1 HD",
+    "group": "Generalistas",
+    "logo": "https://logos.example/la1.png",
+    "tvg_id": "la1.es",
+    "tvg_name": "La 1",
+    "url": "https://origen.example/la1.mpd",
+    "has_key": true,
+    "number": 1,
+    "enabled": true,
+    "position": 0,
+    "epg_id": "la1.es",
+    "catchup_days": 7,
+    "has_catchup": true,
+    "extra_sources": 1
+  }
+]
+```
+
+- `has_key`: indica si el canal tiene clave ClearKey. La clave en sí nunca se expone.
+- `catchup_days`: días de catch-up del canal (`null` si no tiene).
+- `has_catchup`: si el canal tiene plantilla de catch-up. La plantilla no se expone.
+- `extra_sources`: número de fuentes alternativas (manuales y fusionadas).
+
+### PATCH /api/channels/{id}
+
+Cambia el nombre, el grupo, el logo, el número, el estado o el identificador de guía de un canal. Solo se modifican los campos enviados. Los campos `name`, `group` y `logo` quedan marcados como editados a mano.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Cuerpo (JSON), todos opcionales:
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `name` | string | Nombre del canal. |
+| `group` | string | Grupo del canal. |
+| `logo` | string | URL del logo. |
+| `number` | integer | Número del canal. `0` o negativo lo quita. |
+| `enabled` | boolean | Activo o no. |
+| `epg_id` | string | Identificador en la guía. Vacío lo quita. |
+
+Respuesta: `204` sin cuerpo.
+
+Errores: `404` sin cuerpo, si el canal no existe.
+
+### POST /api/channels/reorder
+
+Reordena los canales. Los ids indicados pasan a ocupar las primeras posiciones, en ese orden.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Cuerpo (JSON): array de ids de canal.
+
+```json
+[12, 3, 7]
+```
+
+Respuesta: `204` sin cuerpo.
+
+### POST /api/channels/merge-duplicates
+
+Fusiona canales habilitados que tienen el mismo nombre normalizado. El primero (por posición e id) queda como principal y los demás pasan a ser fuentes alternativas ocultas.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "merged": 4, "groups": ["La 1 HD (3 fuentes)", "Eurosport 1 (2 fuentes)"] }
+```
+
+- `merged`: número de canales fusionados.
+- `groups`: grupos formados, con el nombre del principal y el número de fuentes.
+
+### GET /api/channels/{id}/sources
+
+Lista las fuentes de un canal, en orden de prioridad: la principal, las fusionadas y las manuales.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+[
+  { "id": null, "kind": "primary", "label": "Principal", "host": "origen.example", "has_key": true },
+  { "id": 7, "kind": "manual", "label": "Respaldo", "host": "otro.example", "has_key": false }
+]
+```
+
+- `kind`: `primary`, `merged` o `manual`.
+- `id`: solo en las fuentes manuales; `null` en las demás.
+- `host`: solo el nombre de host de la URL. La URL completa y la clave no se muestran.
+
+### POST /api/channels/{id}/sources
+
+Añade una fuente alternativa manual a un canal.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `url` | string | sí | Debe empezar por `http://` o `https://`. |
+| `key` | string | no | Clave ClearKey en formato `KID:KEY`. Vacía equivale a no enviarla. |
+| `label` | string | no | Etiqueta. Por defecto vacía. |
+
+Respuesta:
+
+```json
+{ "id": 7 }
+```
+
+Errores:
+
+- `400`: `la URL debe empezar por http:// o https://`.
+- `400`: `clave ClearKey no válida (KID:KEY)`.
+- `404`: `canal no encontrado`.
+
+### POST /api/channels/{id}/unmerge
+
+Separa los canales que se fusionaron en el canal indicado.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "separados": 2 }
+```
+
+`separados` es el número de canales que vuelven a ser independientes.
+
+### DELETE /api/sources/{id}
+
+Borra una fuente manual. Las fuentes principales y fusionadas no tienen `id` de este tipo y no se pueden borrar con este endpoint.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Respuesta: `204` sin cuerpo. `404` sin cuerpo si no existe.
+
+### POST /api/sources/{id}/promote
+
+Intercambia una fuente manual con la principal del canal: la manual pasa a ser la principal y la principal pasa a ser manual.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Respuesta: `204` sin cuerpo. `404` sin cuerpo si no existe.
+
+---
+
+## Listas M3U (cuentas)
+
+Una cuenta agrupa los canales de una lista M3U. Si tiene URL y `refresh_hours` mayor que 0, el servidor la vuelve a descargar cuando vence ese intervalo; el servidor comprueba los vencimientos cada 15 minutos. Una cuenta de texto pegado no tiene URL y solo se actualiza con `POST /api/accounts/{id}/text`.
+
+Las descargas tienen un tope de 64 MB.
+
+### GET /api/accounts
+
+Lista las cuentas.
+
+Acceso: administrador (las URL suelen llevar credenciales del operador).
+
+Respuesta:
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Operador X",
+    "url": "https://operador.example/lista.m3u",
+    "refresh_hours": 12,
+    "last_refresh": 1796630000,
+    "channels": 245
+  }
+]
+```
+
+`url` es `null` en cuentas de texto pegado.
+
+### POST /api/accounts
+
+Crea una cuenta y sincroniza sus canales.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `name` | string | sí | Nombre de la cuenta. |
+| `url` | string | no | URL de la lista. Se guarda para refrescarla después. |
+| `text` | string | no | Contenido M3U ya descargado. |
+| `refresh_hours` | integer | no | Horas entre refrescos automáticos. Por defecto `0` (sin refresco). |
+
+Si se envían `text` y `url`, la importación usa `text` y la URL se guarda igualmente. Si la lista no tiene canales, no se crea la cuenta.
+
+Respuesta:
+
+```json
+{ "id": 3, "result": { "added": 120, "updated": 0, "removed": 0 } }
+```
+
+Errores:
+
+- `400`: `indica url o text`.
+- `400`: `no se encontraron canales en la lista`.
+- `502`: si la descarga falla (el texto es el error de red, o `la descarga supera el máximo de 64 MB`).
+
+### DELETE /api/accounts/{id}
+
+Borra la cuenta. Sus canales se borran en cascada (clave externa con `ON DELETE CASCADE`).
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Respuesta: `204` sin cuerpo. `404` sin cuerpo si no existe.
+
+### POST /api/accounts/{id}/refresh
+
+Vuelve a descargar la URL de la cuenta y sincroniza sus canales. Los cambios manuales de los canales se respetan.
+
+Acceso: administrador
+
+Respuesta: `SyncResult`, con `added`, `updated` y `removed`:
+
+```json
+{ "added": 2, "updated": 240, "removed": 0 }
+```
+
+Errores:
+
+- `404`: `cuenta no encontrada`.
+- `400`: `la cuenta no tiene URL (lista pegada)`.
+- `400`: `no se encontraron canales en la lista`.
+- `502`: si la descarga falla.
+
+### POST /api/accounts/{id}/text
+
+Sincroniza una cuenta de texto pegado con una lista M3U nueva. El cuerpo es el texto M3U en crudo, no JSON. El límite de tamaño es de 32 MiB.
+
+Acceso: administrador
+
+Respuesta: `SyncResult`, como en el endpoint anterior.
+
+Errores:
+
+- `404`: `cuenta no encontrada`.
+- `400`: `la cuenta tiene URL: usa «Refrescar»`.
+- `400`: `no se encontraron canales en la lista`.
+
+### POST /api/m3u/text
+
+Endpoint de compatibilidad: pega una lista M3U en la cuenta «Manual». Si esa cuenta no existe, la crea. El cuerpo es el texto M3U en crudo. Como este endpoint no fija un límite propio, aplica el límite por defecto de axum, que es menor que el de `POST /api/accounts/{id}/text`; para listas grandes usa ese.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "channels": 120, "result": { "added": 120, "updated": 0, "removed": 0 } }
+```
+
+`channels` es `added + updated`.
+
+Errores: `400` con `no se encontraron canales en la lista`.
+
+---
+
+## Guía (EPG)
+
+Las guías son fuentes XMLTV, en crudo o comprimidas en gzip. Cada canal se enlaza con una guía por su `epg_id`. Al importar una guía, el servidor enlaza automáticamente los canales que todavía no tienen `epg_id`.
+
+Las descargas de guía tienen un tope de 256 MB (comprimidas).
+
+### GET /api/channels/{id}/guide
+
+Programas de un canal entre `back` horas atrás y `hours` horas adelante, contadas desde ahora.
+
+Acceso: usuario
+
+Parámetros de consulta:
+
+| Nombre | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `hours` | integer | no | Horas hacia adelante. Por defecto `24`, acotado a 1–168. |
+| `back` | integer | no | Horas hacia atrás. Por defecto `0`, acotado a 0–168. |
+
+Respuesta (array de programas):
+
+```json
+[
+  { "channel": "la1.es", "start": 1796640000, "stop": 1796643600, "title": "Telediario", "desc": "Resumen de la jornada." }
+]
+```
+
+- `channel` es la clave de guía del canal (su `epg_id`), no el id del canal.
+- El campo `desc` no se recorta en este endpoint.
+- Si el canal no tiene clave de guía, la respuesta es `[]`.
+
+Errores: `404`: `canal no encontrado`.
+
+### GET /api/epg/now
+
+Programa actual y siguiente de cada canal que tiene guía.
+
+Acceso: usuario
+
+Respuesta (objeto con el id del canal como clave):
+
+```json
+{
+  "12": {
+    "now": { "channel": "la1.es", "start": 1796640000, "stop": 1796643600, "title": "Telediario", "desc": "" },
+    "next": { "channel": "la1.es", "start": 1796643600, "stop": 1796645400, "title": "El tiempo", "desc": "" }
+  }
+}
+```
+
+`now` o `next` valen `null` si no hay programa. Los canales sin guía no aparecen.
+
+### GET /api/guide
+
+Programación de todos los canales en una ventana de tiempo.
+
+Acceso: usuario
+
+Parámetros de consulta:
+
+| Nombre | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `from` | integer | no | Inicio de la ventana (segundos Unix). Por defecto, una hora antes de ahora. |
+| `to` | integer | no | Fin de la ventana. Por defecto `from + 6 h`. Se acota a `from + 24 h` y tiene un mínimo de `from + 60 s`. |
+
+Respuesta (objeto con el id del canal como clave):
+
+```json
+{
+  "12": [
+    { "start": 1796640000, "stop": 1796643600, "title": "Telediario", "desc": "Resumen de la jornada." }
+  ]
+}
+```
+
+- Solo aparecen los canales que tienen programas en la ventana.
+- `desc` se recorta a 400 caracteres.
+- La respuesta incluye también los canales desactivados.
+
+### POST /api/epg/automap
+
+Enlaza los canales sin `epg_id` con la guía, por coincidencia exacta del identificador o del nombre normalizado. No toca los canales enlazados a mano.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{
+  "matched": 40,
+  "already": 85,
+  "approx": ["Canal X → canal.x"],
+  "unmatched": ["Canal Y"]
+}
+```
+
+- `approx`: enlaces por semejanza (no exactos), para revisar.
+- `unmatched`: canales que no se pudieron enlazar.
+
+### GET /api/epg/sources
+
+Lista las fuentes de guía. La URL se muestra porque puede llevar credenciales.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Guía España",
+    "url": "https://guia.example/epg.xml.gz",
+    "refresh_hours": 12,
+    "last_refresh": 1796630000,
+    "programmes": 18234
+  }
+]
+```
+
+`url` es `null` en las guías de texto pegado.
+
+### POST /api/epg/sources
+
+Crea una fuente de guía e importa su contenido. Si la importación falla, la fuente no se conserva.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `name` | string | sí | Nombre de la fuente. |
+| `url` | string | no | URL de la guía. Se guarda para refrescarla después. |
+| `text` | string | no | Contenido XMLTV en crudo. Si se envía, se usa en lugar de descargar. |
+| `refresh_hours` | integer | no | Horas entre refrescos automáticos. Por defecto `0`. |
+
+Si se envían `text` y `url`, la importación usa `text` y la URL se guarda igualmente.
+
+Respuesta:
+
+```json
+{ "id": 2, "programmes": 18234 }
+```
+
+Errores:
+
+- `400`: `indica url o text`.
+- `400`: `el XMLTV no contiene programas`, o el error de lectura del XML.
+- `502`: si la descarga falla (incluido `la descarga supera el máximo de 256 MB`).
+
+### DELETE /api/epg/sources/{id}
+
+Borra la fuente. Sus programas y canales de guía se borran en cascada.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Respuesta: `204` sin cuerpo. `404` sin cuerpo si no existe.
+
+### POST /api/epg/sources/{id}/refresh
+
+Vuelve a descargar la guía y sustituye sus programas. Al terminar, enlaza los canales que sigan sin `epg_id`.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "programmes": 18200 }
+```
+
+Errores:
+
+- `404`: `fuente no encontrada`.
+- `400`: `la fuente no tiene URL`.
+- `400`: error de lectura del XML.
+- `502`: si la descarga falla.
+
+---
+
+## Grupos
+
+### GET /api/groups
+
+Lista los grupos de canales (sin contar los fusionados), con el total de canales y los activos.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+[ { "name": "Deportes", "total": 34, "enabled": 30 } ]
+```
+
+Ordenado por nombre sin distinguir mayúsculas.
+
+### POST /api/groups
+
+Activa o desactiva todos los canales de un grupo. El estado se recuerda: los canales nuevos de ese grupo que lleguen en futuras importaciones nacen con ese mismo estado.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `name` | string | sí | Nombre del grupo. |
+| `enabled` | boolean | sí | `true` para activar, `false` para desactivar. |
+
+Respuesta:
+
+```json
+{ "canales": 34 }
+```
+
+`canales` es el número de canales afectados.
+
+---
+
+## Reproducción (streams, catch-up, timeshift)
+
+Los streams se sirven a través de un hub que comparte la misma sesión entre varios espectadores del mismo canal y formato. Los límites de streams simultáneos se configuran en `POST /api/settings`. Cuando se alcanza el límite, los endpoints que lo comprueban responden `503` con el texto `límite de N streams simultáneos alcanzado`.
+
+En los endpoints de stream, un canal desactivado responde `404`. Para canales sin fuentes con clave ClearKey, `/stream/{id}` y `/play/{id}` no pasan por el proxy: responden `307` con `Location` igual a la URL de origen del canal.
+
+### GET /stream/{id}
+
+Emite el canal como MPEG-TS (`video/mp2t`), en directo.
+
+Acceso: usuario. También sirve el token del HDHomeRun abierto, con `?token=`.
+
+Parámetros de consulta: `token` (solo si se identifica con token en la URL).
+
+Respuesta: flujo MPEG-TS.
+
+Errores:
+
+- `404`: `canal no encontrado` (no existe o está desactivado).
+- `307`: si el canal no tiene fuentes de proxy. `Location` es la URL de origen del canal.
+- `503`: límite de streams alcanzado.
+- `502`: si el origen falla al abrirse.
+
+### GET /play/{id}
+
+Igual que `/stream/{id}`, pero en MP4 fragmentado (`video/mp4`), para reproducirlo en el navegador. No acepta el token del HDHomeRun abierto.
+
+Acceso: usuario
+
+Errores: los mismos que `/stream/{id}`.
+
+### GET /catchup/{id}
+
+Emite un tramo pasado del canal como MPEG-TS. La URL de origen se construye a partir de la plantilla de catch-up de la lista M3U.
+
+Acceso: usuario
+
+Parámetros de consulta:
+
+| Nombre | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `start` | integer | sí | Inicio del tramo (segundos Unix). |
+| `end` | integer | sí | Fin del tramo (segundos Unix). |
+| `offset` | integer | no | Segundos que se saltan desde `start`. No negativo. |
+
+Reglas de validación (`check_range`):
+
+- El fin se recorta a «ahora menos 30 s».
+- La duración no puede superar 6 horas.
+- El inicio no puede ser anterior a «ahora menos `catchup_days`» (por defecto 7 días, acotado a 1–400).
+
+Errores:
+
+- `404`: `canal no encontrado`.
+- `400`: `este canal no tiene catch-up con ClearKey`.
+- `400`: `el programa todavía no ha emitido nada que ver`.
+- `400`: `máximo 6 horas por petición`.
+- `400`: `fuera del límite del operador (N días)`.
+- `503`: límite de streams alcanzado.
+- `502`: si el origen falla al abrirse.
+
+### GET /catchup/{id}/play
+
+Igual que `/catchup/{id}`, pero en MP4 fragmentado para el navegador. Mismos parámetros y errores.
+
+Acceso: usuario
+
+### GET /api/timeshift/{id}
+
+Estado del timeshift de un canal.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+{ "window": 3600, "available": 1234 }
+```
+
+- `window`: ventana configurada, en segundos (`--timeshift-minutes` × 60). `0` si está desactivado.
+- `available`: segundos disponibles hacia atrás en el buffer del canal. `0` si el canal no tiene sesión activa.
+
+### GET /timeshift/{id}
+
+Emite el canal como MPEG-TS, empezando `back` segundos atrás y siguiendo en directo. Requiere que el timeshift esté activado y que el canal tenga clave ClearKey.
+
+Acceso: usuario
+
+Parámetros de consulta:
+
+| Nombre | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `back` | integer | no | Segundos hacia atrás. Por defecto `0`, acotado a `[0, window]`. |
+
+Errores:
+
+- `404`: `el timeshift está desactivado (arranca con --timeshift-minutes N)`.
+- `404`: `canal no encontrado`.
+- `400`: `el timeshift solo funciona con canales ClearKey (los demás no pasan por el proxy)`.
+- `503`: límite de streams alcanzado.
+- `502`: si el origen falla al abrirse.
+
+### GET /timeshift/{id}/play
+
+Igual que `/timeshift/{id}`, pero remuxado a MP4 fragmentado con `ffmpeg` (debe estar en el `PATH` del sistema), para el navegador.
+
+Acceso: usuario
+
+Parámetros: `back`, igual que en `/timeshift/{id}`.
+
+Errores: los de `/timeshift/{id}`, más `503` si no hay hueco de stream y `500` si no se puede lanzar `ffmpeg` (el texto es el error del sistema).
+
+---
+
+## Grabaciones
+
+Las grabaciones se programan con un intervalo de inicio y fin. Duran como máximo 12 horas. Su estado es uno de `scheduled`, `recording`, `done`, `failed`, `missed` o `stopped`. El servidor las gestiona con un planificador interno.
+
+### GET /api/recordings
+
+Lista todas las grabaciones, de todos los usuarios.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+[
+  {
+    "id": 4,
+    "channel_id": 12,
+    "channel_name": "La 1 HD",
+    "title": "Telediario",
+    "start": 1796640000,
+    "stop": 1796641800,
+    "status": "done",
+    "file": "rec-4.ts",
+    "size": 1024000,
+    "error": null
+  }
+]
+```
+
+- `file`: nombre del archivo en el servidor, o `null` si todavía no existe.
+- `size`: tamaño en bytes.
+- `error`: mensaje de error si la grabación falló, o `null`.
+
+### POST /api/recordings
+
+Programa una grabación.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `channel_id` | integer | sí | Id del canal. |
+| `start` | integer | sí | Inicio (segundos Unix). Un valor negativo se toma como `0`. |
+| `stop` | integer | sí | Fin (segundos Unix). |
+| `title` | string | no | Título. Si está vacío, se usa el nombre del canal. |
+
+Respuesta:
+
+```json
+{ "id": 5 }
+```
+
+Errores:
+
+- `404`: `canal no encontrado`.
+- `400`: `el intervalo no es válido o ya terminó` (fin anterior o igual al inicio, o fin en el pasado).
+- `400`: `máximo 12 horas por grabación`.
+- `403`: `solo para administradores`.
+
+### DELETE /api/recordings/{id}
+
+Detiene la grabación si está en curso, borra su registro y, medio segundo después, borra el archivo.
+
+Acceso: administrador (`403` sin cuerpo para los demás).
+
+Respuesta: `204` sin cuerpo. `404` sin cuerpo si no existe.
+
+### POST /api/recordings/{id}/stop
+
+Detiene una grabación en curso.
+
+Acceso: administrador
+
+Respuesta: `204` sin cuerpo.
+
+Errores: `409`: `la grabación no está en curso`.
+
+### GET /recordings/{id}/file
+
+Sirve el archivo grabado como `video/mp2t`. Usa `ServeFile` de tower-http, que atiende peticiones de rango (`Range`).
+
+Acceso: usuario
+
+Errores:
+
+- `404`: `grabación no encontrada`.
+- `404`: `todavía no hay archivo`.
+- `404`: `el archivo ya no existe`.
+
+### GET /recordings/{id}/play
+
+Remuxa la grabación a MP4 fragmentado con `ffmpeg` (`-c copy`), al vuelo, para el navegador.
+
+Acceso: usuario
+
+Errores:
+
+- Los de `/recordings/{id}/file`.
+- `503`: límite de streams alcanzado.
+- `500`: si no se puede lanzar `ffmpeg` (el texto es el error del sistema).
+
+---
+
+## Salidas para reproductores (playlist.m3u, xmltv.xml, HDHomeRun)
+
+Solo se listan los canales habilitados. El parámetro `group` admite varios grupos separados por comas, sin distinguir mayúsculas.
+
+### GET /playlist.m3u
+
+Lista M3U de los canales habilitados. Cada URL de stream lleva el token personal de quien pide la lista, en `?token=`.
+
+Acceso: usuario
+
+Parámetros de consulta: `group` (opcional).
+
+Respuesta `audio/x-mpegurl`:
+
+```
+#EXTM3U
+#EXTINF:-1 tvg-id="la1.es" tvg-chno="1" tvg-logo="https://logos.example/la1.png" group-title="Generalistas",La 1 HD
+http://192.168.1.20:9192/stream/12?token=TOKEN
+```
+
+- `tvg-id` es la clave de guía del canal. Si el canal no tiene, se usa `jineterr.{id}`.
+- La lista contiene el token personal. Trátala como una credencial.
+
+### GET /xmltv.xml
+
+Guía XMLTV de los canales habilitados. Incluye los programas reales desde 6 horas atrás hasta 7 días adelante. Los canales sin programación real reciben bloques fijos de 3 horas con el nombre del canal y la descripción `Sin guía disponible`.
+
+Acceso: usuario. También sirve el token del HDHomeRun abierto, con `?token=`.
+
+Parámetros de consulta: `group` (opcional).
+
+Respuesta `application/xml; charset=utf-8`.
+
+### GET /hdhr/{token}/{file}
+
+Emulación de un HDHomeRun para un usuario concreto. El token de la ruta es el token personal del usuario. Las URL de stream que devuelve llevan ese mismo token en `?token=`.
+
+Acceso: público (el token va en la ruta).
+
+Valores de `{file}` atendidos: `discover.json`, `lineup_status.json`, `lineup.json`, `device.xml` y `lineup.post`. Cualquier otro nombre responde `404` sin cuerpo.
+
+Errores:
+
+- `401`: `token no válido`.
+- `404`: sin cuerpo, si `{file}` no es uno de los anteriores.
+
+Las respuestas por `{file}` son las mismas que las de las rutas raíz, descritas abajo.
+
+### GET /discover.json
+
+Descripción del dispositivo HDHomeRun.
+
+Acceso: público, pero solo responde si el HDHomeRun abierto está activado (si no, `404` con el texto `HDHomeRun abierto desactivado (actívalo en el panel)`).
+
+Respuesta:
+
+```json
+{
+  "FriendlyName": "Jineterr",
+  "Manufacturer": "Silicondust",
+  "ModelNumber": "HDHR5-4US",
+  "FirmwareName": "hdhomerun5_atsc",
+  "FirmwareVersion": "20230101",
+  "DeviceID": "1A2B3C4D",
+  "DeviceAuth": "jineterr",
+  "TunerCount": 4,
+  "BaseURL": "http://192.168.1.20:9192",
+  "LineupURL": "http://192.168.1.20:9192/lineup.json"
+}
+```
+
+`TunerCount` es el máximo de streams (entre 1 y 8), o `4` si no hay límite configurado.
+
+### GET /lineup.json
+
+Lista de canales habilitados como sintonizadores HDHomeRun. Acepta `group`.
+
+Acceso: público, con la misma condición que `/discover.json`.
+
+Respuesta:
+
+```json
+[
+  {
+    "GuideNumber": "1",
+    "GuideName": "La 1 HD",
+    "HD": 1,
+    "VideoCodec": "H264",
+    "AudioCodec": "AAC",
+    "URL": "http://192.168.1.20:9192/stream/12?token=TOKEN"
+  }
+]
+```
+
+`GuideNumber` es el número del canal, o su posición en la lista si no tiene número. El token de `URL` es el del HDHomeRun abierto en la raíz, y el token personal en `/hdhr/{token}/lineup.json`.
+
+### GET /lineup_status.json
+
+Estado de búsqueda de canales.
+
+Acceso: público, con la misma condición que `/discover.json`.
+
+Respuesta:
+
+```json
+{ "ScanInProgress": 0, "ScanPossible": 1, "Source": "Antenna", "SourceList": ["Antenna", "Cable"] }
+```
+
+`Source` es el tipo de fuente configurado en `POST /api/hdhr`.
+
+### GET /device.xml
+
+Descripción UPnP del dispositivo (`application/xml`).
+
+Acceso: público, con la misma condición que `/discover.json`.
+
+### GET /lineup.post
+
+Respuesta a la petición de escaneo de Plex. No hace nada: la lista ya está preparada.
+
+Acceso: público, con la misma condición que `/discover.json`.
+
+Respuesta: `200` sin cuerpo.
+
+### POST /lineup.post
+
+Igual que `GET /lineup.post`.
+
+Acceso: público, con la misma condición que `/discover.json`.
+
+Respuesta: `200` sin cuerpo.
+
+### GET /api/hdhr
+
+Configuración del HDHomeRun.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{
+  "open": false,
+  "source": "Antenna",
+  "device_id": "1A2B3C4D",
+  "address": "http://192.168.1.20:9192",
+  "udp_discovery": true
+}
+```
+
+- `open`: si el HDHomeRun abierto está activo.
+- `source`: `Antenna` o `Cable`.
+- `device_id`: identificador de 8 dígitos hexadecimales.
+- `address`: URL base tal como la ve el cliente que hace la petición.
+- `udp_discovery`: si el servidor pudo abrir el puerto UDP 65001 para el descubrimiento.
+
+### POST /api/hdhr
+
+Cambia la configuración del HDHomeRun. Todos los campos son opcionales.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `open` | boolean | no | Activa o desactiva el HDHomeRun abierto. |
+| `source` | string | no | `Antenna` o `Cable`. Cualquier otro valor se ignora sin error. |
+| `regenerate_token` | boolean | no | Si es `true`, genera un token nuevo para el HDHomeRun abierto. Por defecto `false`. |
+
+Respuesta: la misma que `GET /api/hdhr`.
+
+Puerto HDHomeRun extra (`--hdhr-port`): si el servidor arranca con `--hdhr-port N`, también escucha en ese puerto con un router mínimo. Sirve las rutas raíz de HDHomeRun (`/discover.json`, `/lineup.json`, `/lineup_status.json`, `/device.xml` y `/lineup.post`, con las mismas condiciones) y `GET /stream/{id}`, que exige autenticación normal (cookie, Bearer, `?token=` o el token del HDHomeRun abierto). Cualquier otra ruta responde `404`. Estas rutas aparecen en la tabla final con la columna «Puerto» marcada.
+
+---
+
+## Ajustes
+
+### GET /api/settings
+
+Límite de streams simultáneos y streams activos.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "max_streams": 4, "active_streams": 1 }
+```
+
+`max_streams` es `0` si no hay límite.
+
+### POST /api/settings
+
+Cambia el límite de streams simultáneos. Se aplica de inmediato.
+
+Acceso: administrador
+
+Cuerpo (JSON):
+
+| Campo | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `max_streams` | integer (sin signo) | sí | Máximo de streams simultáneos. `0` = sin límite. |
+
+Respuesta: la misma que `GET /api/settings`.
+
+Errores: `400`: `máximo 1000 (0 = sin límite)`.
+
+---
+
+## Copias de seguridad
+
+El servidor hace una copia automática de la base de datos cada 24 horas, comprobando cada hora. Las copias se guardan en la subcarpeta `backups/` del directorio de datos (`--data`, por defecto el directorio actual) con el nombre `jineterr-AAAAMMDDhhmmss.db`. Se conservan las 10 más recientes; esa poda también se aplica a las copias creadas a mano. El servidor también acepta nombres antiguos `clearkey-…db`.
+
+### GET /api/backups
+
+Lista las copias, de la más reciente a la más antigua.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+[ { "name": "jineterr-20261207093000.db", "size": 524288 } ]
+```
+
+### POST /api/backups
+
+Crea una copia de la base de datos ahora. Si ya existe una copia con el mismo segundo, devuelve su nombre sin crear otra.
+
+Acceso: administrador
+
+Respuesta:
+
+```json
+{ "name": "jineterr-20261208101500.db" }
+```
+
+Errores: `500` con el mensaje del error al escribir la copia.
+
+### DELETE /api/backups/{name}
+
+Borra una copia guardada.
+
+Acceso: administrador
+
+Respuesta: `204` sin cuerpo.
+
+Errores: `400`: `nombre no válido`. `404` sin cuerpo si no existe.
+
+### GET /api/backups/{name}/download
+
+Descarga una copia guardada (`application/octet-stream`, con `Content-Disposition: attachment`).
+
+Acceso: administrador
+
+Errores: `404` sin cuerpo, si el nombre no es válido o la copia no existe.
+
+### POST /api/backups/{name}/restore
+
+Restaura la base de datos desde una copia guardada en el servidor. La restauración copia toda la base de datos de la copia sobre la base en uso, incluidos los usuarios y las sesiones.
+
+Acceso: administrador
+
+Respuesta: `204` sin cuerpo.
+
+Errores:
+
+- `400`: `nombre no válido`.
+- `400`: `no es una base de datos válida: …`, `copia dañada: …` (la comprobación de integridad falló) o `no parece una copia de Jineterr (falta la tabla …)`.
+
+### POST /api/backup/restore
+
+Restaura desde un archivo subido. El cuerpo es el binario del `.db` descargado antes. El tamaño máximo es de 1 GiB.
+
+Acceso: administrador
+
+Respuesta: `204` sin cuerpo.
+
+Errores: los de `POST /api/backups/{name}/restore`, y `500` si no se puede escribir el archivo temporal.
+
+---
+
+## Actualización
+
+El servidor consulta la última versión publicada en el repositorio de GitHub (`juanlusoft/jineterr`). La consulta se guarda 15 minutos, salvo que se fuerce.
+
+### GET /api/update
+
+Compara la versión instalada con la última publicada.
+
+Acceso: administrador
+
+Parámetros de consulta:
+
+| Nombre | Tipo | Obligatorio | Significado |
+|---|---|---|---|
+| `force` | boolean | no | Si es `true`, ignora la caché y consulta GitHub. |
+
+Respuesta:
+
+```json
+{
+  "current": "1.4.2",
+  "latest": "1.5.0",
+  "available": true,
+  "installable": true,
+  "url": "https://github.com/juanlusoft/jineterr/releases/tag/v1.5.0",
+  "notes": "Texto de la versión…"
+}
+```
+
+- `installable`: `true` si la versión publica binario y suma SHA-256 para esta plataforma. El código solo publica binario para Linux x86-64.
+- `notes`: texto de la versión, como máximo 2000 caracteres.
+
+Si la consulta a GitHub falla, la respuesta es `200` con `{ "current": "1.4.2", "error": "…" }`, sin `latest`.
+
+### POST /api/update
+
+Instala la última versión publicada y reinicia el servidor. Pasos, en orden:
+
+1. Consulta GitHub de nuevo.
+2. Si la versión no es más nueva, responde `409`.
+3. Si ya hay una actualización en curso, responde `409`.
+4. Hace una copia de la base de datos. Si la copia falla, lo registra en el log y continúa.
+5. Descarga el binario y su `.sha256`. Solo acepta URL de `github.com/juanlusoft/jineterr/releases/download/`. Si la suma no coincide, no cambia nada.
+6. Escribe el binario junto al actual y lo ejecuta con `--version`. Solo si responde `jineterr <versión>` sustituye al ejecutable.
+7. Un segundo después de responder, reinicia el proceso con los mismos argumentos.
+
+Respuesta `200`:
+
+```json
+{ "version": "1.5.0" }
+```
+
+Errores:
+
+- `502`: si GitHub no responde (el texto es el error de la consulta).
+- `409`: `ya tienes la última versión`.
+- `409`: `ya hay una actualización en curso`.
+- `500`: si la versión no publica binario para este equipo, si la suma SHA-256 no coincide, si el binario no arranca, o si no se puede sustituir el ejecutable. El texto explica el caso.
+
+---
+
+## Diagnóstico
+
+### GET /api/sessions
+
+Sesiones de emisión activas: una por canal y formato, con sus espectadores y contadores del origen. El endpoint no comprueba si el usuario es administrador.
+
+Acceso: usuario
+
+Respuesta:
+
+```json
+[
+  {
+    "channel": 12,
+    "format": "ts",
+    "viewers": 2,
+    "bytes": 48113920,
+    "started": 1796640000,
+    "segments": 812,
+    "seg_errors": 0,
+    "refreshes": 40,
+    "refresh_errors": 0,
+    "skipped": 0,
+    "max_gap_ms": 1200,
+    "max_fetch_ms": 850,
+    "avg_fetch_ms": 210,
+    "slow_fetches": 0,
+    "decrypt_errors": 0
+  }
+]
+```
+
+- `format`: `ts` o `mp4`.
+- `segments`: segmentos descargados del origen. `seg_errors`: errores al descargarlos.
+- `refreshes`: refrescos de la lista MPD. `refresh_errors`: errores en esos refrescos.
+- `skipped`: segmentos perdidos. `max_gap_ms`: mayor espera entre segmentos, en milisegundos.
+- `max_fetch_ms`, `avg_fetch_ms`, `slow_fetches` y `decrypt_errors`: el código no los describe más allá de su nombre; significado exacto no determinado en el código.
+
+### Rutas no atendidas
+
+Cualquier ruta que no exista responde `404` sin cuerpo. Con el HDHomeRun abierto activo, el servidor escribe en su log las peticiones no atendidas que no empiecen por `/api/` (y que no sean `/favicon.ico`), con la IP de origen.
+
+---
+
+## Tabla de rutas
+
+Las 79 combinaciones de método y ruta del código: 72 en el puerto principal y 7 en el puerto de `--hdhr-port`.
+
+| Método | Ruta | Acceso | Puerto |
+|---|---|---|---|
+| GET | `/` | público | principal |
+| GET | `/api/status` | público | principal |
+| POST | `/api/setup` | público (sin usuarios) | principal |
+| POST | `/api/login` | público | principal |
+| POST | `/api/logout` | público | principal |
+| GET | `/api/me` | usuario | principal |
+| POST | `/api/me/token` | usuario | principal |
+| POST | `/api/me/password` | usuario | principal |
+| GET | `/api/users` | administrador | principal |
+| POST | `/api/users` | administrador | principal |
+| DELETE | `/api/users/{id}` | administrador | principal |
+| POST | `/api/users/{id}/password` | administrador | principal |
+| GET | `/api/channels` | usuario | principal |
+| PATCH | `/api/channels/{id}` | administrador | principal |
+| POST | `/api/channels/reorder` | administrador | principal |
+| POST | `/api/channels/merge-duplicates` | administrador | principal |
+| GET | `/api/channels/{id}/sources` | administrador | principal |
+| POST | `/api/channels/{id}/sources` | administrador | principal |
+| POST | `/api/channels/{id}/unmerge` | administrador | principal |
+| DELETE | `/api/sources/{id}` | administrador | principal |
+| POST | `/api/sources/{id}/promote` | administrador | principal |
+| GET | `/api/accounts` | administrador | principal |
+| POST | `/api/accounts` | administrador | principal |
+| DELETE | `/api/accounts/{id}` | administrador | principal |
+| POST | `/api/accounts/{id}/refresh` | administrador | principal |
+| POST | `/api/accounts/{id}/text` | administrador | principal |
+| POST | `/api/m3u/text` | administrador | principal |
+| GET | `/api/channels/{id}/guide` | usuario | principal |
+| GET | `/api/epg/now` | usuario | principal |
+| GET | `/api/guide` | usuario | principal |
+| POST | `/api/epg/automap` | administrador | principal |
+| GET | `/api/epg/sources` | administrador | principal |
+| POST | `/api/epg/sources` | administrador | principal |
+| DELETE | `/api/epg/sources/{id}` | administrador | principal |
+| POST | `/api/epg/sources/{id}/refresh` | administrador | principal |
+| GET | `/api/groups` | usuario | principal |
+| POST | `/api/groups` | administrador | principal |
+| GET | `/stream/{id}` | usuario (o token HDHomeRun abierto) | principal |
+| GET | `/play/{id}` | usuario | principal |
+| GET | `/catchup/{id}` | usuario | principal |
+| GET | `/catchup/{id}/play` | usuario | principal |
+| GET | `/api/timeshift/{id}` | usuario | principal |
+| GET | `/timeshift/{id}` | usuario | principal |
+| GET | `/timeshift/{id}/play` | usuario | principal |
+| GET | `/api/recordings` | usuario | principal |
+| POST | `/api/recordings` | administrador | principal |
+| DELETE | `/api/recordings/{id}` | administrador | principal |
+| POST | `/api/recordings/{id}/stop` | administrador | principal |
+| GET | `/recordings/{id}/file` | usuario | principal |
+| GET | `/recordings/{id}/play` | usuario | principal |
+| GET | `/playlist.m3u` | usuario | principal |
+| GET | `/xmltv.xml` | usuario (o token HDHomeRun abierto) | principal |
+| GET | `/hdhr/{token}/{file}` | público (token en la ruta) | principal |
+| GET | `/discover.json` | público (si HDHomeRun abierto) | principal |
+| GET | `/lineup.json` | público (si HDHomeRun abierto) | principal |
+| GET | `/lineup_status.json` | público (si HDHomeRun abierto) | principal |
+| GET | `/device.xml` | público (si HDHomeRun abierto) | principal |
+| GET | `/lineup.post` | público (si HDHomeRun abierto) | principal |
+| POST | `/lineup.post` | público (si HDHomeRun abierto) | principal |
+| GET | `/api/hdhr` | administrador | principal |
+| POST | `/api/hdhr` | administrador | principal |
+| GET | `/api/settings` | administrador | principal |
+| POST | `/api/settings` | administrador | principal |
+| GET | `/api/backups` | administrador | principal |
+| POST | `/api/backups` | administrador | principal |
+| DELETE | `/api/backups/{name}` | administrador | principal |
+| GET | `/api/backups/{name}/download` | administrador | principal |
+| POST | `/api/backups/{name}/restore` | administrador | principal |
+| POST | `/api/backup/restore` | administrador | principal |
+| GET | `/api/update` | administrador | principal |
+| POST | `/api/update` | administrador | principal |
+| GET | `/api/sessions` | usuario | principal |
+| GET | `/discover.json` | público (si HDHomeRun abierto) | --hdhr-port |
+| GET | `/lineup.json` | público (si HDHomeRun abierto) | --hdhr-port |
+| GET | `/lineup_status.json` | público (si HDHomeRun abierto) | --hdhr-port |
+| GET | `/device.xml` | público (si HDHomeRun abierto) | --hdhr-port |
+| GET | `/lineup.post` | público (si HDHomeRun abierto) | --hdhr-port |
+| POST | `/lineup.post` | público (si HDHomeRun abierto) | --hdhr-port |
+| GET | `/stream/{id}` | usuario (o token HDHomeRun abierto) | --hdhr-port |
