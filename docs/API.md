@@ -1437,3 +1437,57 @@ Las 79 combinaciones de método y ruta del código: 72 en el puerto principal y 
 | GET | `/lineup.post` | público (si HDHomeRun abierto) | --hdhr-port |
 | POST | `/lineup.post` | público (si HDHomeRun abierto) | --hdhr-port |
 | GET | `/stream/{id}` | usuario (o token HDHomeRun abierto) | --hdhr-port |
+
+---
+
+## Gestión de canales a escala y DVR (H7 y H8)
+
+Todos los endpoints de esta sección son solo para administradores (`403`: `solo para administradores`). Los errores de validación devuelven `400` con el motivo en texto.
+
+### Reglas al importar
+
+Reglas ordenadas por cuenta M3U que se aplican **solo a los canales nuevos** durante la sincronización (nunca a los existentes ni a lo que el administrador edite después). Cada regla tiene `field` (`group` o `name`), `mode` (`contains`, `equals` o `prefix`; sin distinguir mayúsculas y sin expresiones regulares), `value` y `action`: `disable` (el canal nace desactivado), `set_group` (con `arg` = grupo destino; queda marcado como editado y sobrevive a los refrescos) o `skip` (no se importa y corta las demás reglas). De varios `set_group` vale el primero que case. Máximo 200 reglas por cuenta.
+
+| Método | Ruta | Significado |
+|---|---|---|
+| GET | `/api/accounts/{id}/rules` | Lista las reglas en orden. |
+| POST | `/api/accounts/{id}/rules` | Añade una regla al final. Cuerpo: `field`, `mode`, `value`, `action`, `arg`. Respuesta: `{ "id": 7 }`. |
+| PUT | `/api/import-rules/{id}` | Sustituye una regla (mismo cuerpo). `204` o `404`. |
+| DELETE | `/api/import-rules/{id}` | Borra una regla. `204` o `404`. |
+| POST | `/api/accounts/{id}/rules/reorder` | Cuerpo: lista de ids de regla; pasan a ir primero en ese orden. `204`. |
+| GET | `/api/accounts/{id}/rules/preview` | Cuántos canales actuales de la cuenta alcanzaría cada regla: `{ "total": 120, "rules": [ { "id": 7, "matches": 31 } ] }`. |
+
+### POST /api/channels/bulk
+
+Edición en bloque en una sola transacción. Cuerpo: `ids` (hasta 5000), `action` (`enable`, `disable`, `set_group` con `group`, o `renumber` con `start`). `renumber` asigna números consecutivos desde `start` en el orden actual de la lista; si algún número pisara el de otro canal no se cambia nada y responde `409` con los grupos que chocan. Respuesta: `{ "changed": 12 }`. No hay borrado de canales sueltos, así que tampoco hay acción de borrado.
+
+### Rangos de numeración por grupo
+
+| Método | Ruta | Significado |
+|---|---|---|
+| GET | `/api/groups/ranges` | `[ { "group": "Cine", "start": 100 } ]`. |
+| POST | `/api/groups/ranges` | Cuerpo: `group` y `start` (1–1000000; `null` lo quita). No renumera. |
+| POST | `/api/groups/renumber` | Cuerpo: `{}` (o `{ "group": "Cine" }`). Asigna números consecutivos dentro de cada grupo con rango, desde su inicio y en el orden actual, en una transacción. Si dos rangos (o un canal con número propio de otro grupo) chocan, `409` con el detalle y no se cambia nada. Respuesta: `{ "groups": 2, "channels": 40 }`. |
+
+Los números son los mismos `number` que usan `tvg-chno` en `/playlist.m3u` y `GuideNumber` en el lineup de HDHomeRun.
+
+### Logo propio
+
+`PATCH /api/channels/{id}` con `logo` acepta solo `http://` o `https://` (hasta 2048 caracteres, sin espacios ni comillas); si no, `400`. El logo manual sobrevive a los refrescos. Con `logo` vacío se quita y el canal vuelve al logo de la lista.
+
+### Márgenes, reglas de grabación y retención
+
+| Método | Ruta | Significado |
+|---|---|---|
+| GET | `/api/dvr/settings` | `{ "pad_before": 2, "pad_after": 5, "retention_days": 30 }` (minutos 0–60; días 0–3650, 0 = para siempre). |
+| POST | `/api/dvr/settings` | Cambia los campos enviados. |
+| GET | `/api/rec-rules` | Lista las reglas. |
+| POST | `/api/rec-rules` | Crea una regla y busca ya en la guía: `{ "id": 3, "created": 2 }`. |
+| PUT | `/api/rec-rules/{id}` | Sustituye la regla y vuelve a buscar: `{ "created": 1 }`. |
+| DELETE | `/api/rec-rules/{id}` | La borra; sus grabaciones se quedan, sin regla. |
+
+Cuerpo de regla: `name` (opcional), `channel_id` (`null` = cualquier canal), `mode` (`contains` o `equals`, sin distinguir mayúsculas), `title`, `only_new` (por defecto `true`: no volver a programar el mismo programa —canal + título + inicio— aunque se haya borrado la grabación), `enabled`, `keep_last` (0 = todas) y `pad_before` / `pad_after` opcionales que sustituyen a los globales.
+
+Cada ~10 minutos y tras cada refresco de una guía, el servidor mira los programas que empiezan en las próximas 48 h y crea las grabaciones que falten (máximo 200 por pasada, los más próximos primero), con la regla en `rule_id`. El mismo programa nunca se programa dos veces. Después aplica la retención: borra fila y archivo de las grabaciones terminadas (`done` o `stopped`) más antiguas que `retention_days` o más allá de `keep_last` de su regla; nunca toca una programada o en curso y solo borra archivos dentro de la carpeta de grabaciones.
+
+`POST /api/recordings` admite además `guide` (`true`: `start` y `stop` son los del programa y se les aplican los márgenes globales), `pad_before` y `pad_after` (0–60, para ese programa). Las grabaciones listadas incluyen `rule_id`, `prog_start` (inicio del programa sin márgenes), `pad_before` y `pad_after`.
