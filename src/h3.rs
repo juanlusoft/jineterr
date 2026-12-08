@@ -165,7 +165,7 @@ async fn xmltv_php(State(a): State<App>, ConnectInfo(peer): ConnectInfo<SocketAd
         Ok(u) => u,
         Err(e) => return refuse(e),
     };
-    xmltv(State(a), Extension(u), Query(PlQ { group: None })).await.into_response()
+    xmltv(State(a), Extension(u), Query(PlQ { group: None, ids: None })).await.into_response()
 }
 
 // ---- streams ----

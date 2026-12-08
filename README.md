@@ -155,6 +155,11 @@ Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que 
 
 `docker logs jineterr | grep -E "hdhr|ssdp"` muestra cada búsqueda SSDP y cada petición de HDHomeRun con la IP de quien la hace. Si no aparece
 nada cuando Plex busca, el tráfico multicast/UDP no llega al servidor (red puente de Docker sin `--network host`, VLAN distinta o cortafuegos).
+También aparece cada descarga de la guía (`GET /xmltv.xml`).
+
+**Canales desordenados o sin emparejar en Plex.** La guía que recibe Plex identifica cada canal por su número, el mismo que en el
+sintonizador, y Plex los empareja y ordena por él. Si vienes de la v1.3.1 o anterior (donde el identificador era un nombre), refresca
+la guía en Plex y rehaz el emparejado: «Volver a escanear» en la ventana de concordancia de canales o, si no basta, elimina el DVR y vuelve a añadirlo.
 
 ## Rendimiento
 

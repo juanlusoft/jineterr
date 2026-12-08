@@ -123,8 +123,13 @@ async fn require_auth(State(a): State<App>, mut req: Request, next: Next) -> Res
             return None;
         }
         let cfg = hdhr_cfg(&a);
-        (cfg.open && query_token(&req).as_deref() == Some(cfg.token.as_str()))
-            .then(|| (User { id: 0, username: "hdhr".into(), admin: false, hash: String::new(), api_token: String::new(), max_streams: 0, expires_at: None, groups: Vec::new() }, "HDHomeRun abierto"))
+        let ok = cfg.open && query_token(&req).as_deref() == Some(cfg.token.as_str());
+        if ok && req.uri().path() == "/xmltv.xml" {
+            // Para saber si Plex ha vuelto a pedir la guía (ver «Si Plex no lo encuentra» en el README).
+            let ip = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_string()).unwrap_or_default();
+            eprintln!("[hdhr] GET /xmltv.xml desde {ip}");
+        }
+        ok.then(|| (User { id: 0, username: "hdhr".into(), admin: false, hash: String::new(), api_token: String::new(), max_streams: 0, expires_at: None, groups: Vec::new() }, "HDHomeRun abierto"))
     });
     match user {
         Some((u, via)) => {
@@ -694,6 +699,8 @@ async fn import_text(State(a): State<App>, Extension(u): Extension<User>, body: 
 #[derive(Deserialize, Default)]
 struct PlQ {
     group: Option<String>,
+    /// `number`: en `/xmltv.xml`, identificar los canales por su número.
+    ids: Option<String>,
 }
 
 /// ¿La petición original llegó por HTTPS? (lo indica el proxy inverso con X-Forwarded-Proto)
@@ -737,49 +744,79 @@ fn dummy_key(c: &jineterr::db::Chan) -> String {
     c.epg_key().map(String::from).unwrap_or_else(|| format!("jineterr.{}", c.id))
 }
 
-/// Guía XMLTV de los canales visibles (de 6 h atrás a 7 días adelante).
-async fn xmltv(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
-    let chans = visible(&a, Some(&u), &q.group);
-    let keys: std::collections::HashSet<String> = chans.iter().map(dummy_key).collect();
-    let t = now();
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"jineterr\">\n");
+/// Canales de la guía: `(id, clave de guía, nombre, logo)`.
+/// Normal: el id es la clave de guía (la misma de `tvg-id` en la lista), sin repetir.
+/// Por número: el id es el número del canal, el mismo `GuideNumber` del lineup de HDHomeRun. Plex empareja
+/// y ordena la guía por ese id; con nombres como id los canales le salen desordenados.
+fn xmltv_channels(chans: &[Chan], by_number: bool) -> Vec<(String, String, String, String)> {
     let mut seen = std::collections::HashSet::new();
-    let mut names = Vec::new();
-    for c in &chans {
+    let mut out = Vec::new();
+    for (i, c) in chans.iter().enumerate() {
         let k = dummy_key(c);
-        if seen.insert(k.clone()) {
-            out += &format!("<channel id=\"{}\"><display-name>{}</display-name>", epg::xml_escape(&k), epg::xml_escape(&c.name));
-            if !c.logo.is_empty() {
-                out += &format!("<icon src=\"{}\"/>", epg::xml_escape(&c.logo));
-            }
-            out += "</channel>\n";
-            names.push((k, c.name.clone()));
+        let id = if by_number { c.number.unwrap_or(i as i64 + 1).to_string() } else { k.clone() };
+        if seen.insert(id.clone()) {
+            out.push((id, k, c.name.clone(), c.logo.clone()));
         }
     }
-    let mut has = std::collections::HashSet::new();
-    for p in a.db.programmes_between(t - 6 * 3600, t + 7 * 86400).iter().filter(|p| keys.contains(p.channel.as_str())) {
-        has.insert(p.channel.clone());
-        out += &format!(
-            "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title>{}</programme>\n",
-            epg::format_time(p.start),
-            epg::format_time(p.stop),
-            epg::xml_escape(&p.channel),
-            epg::xml_escape(&p.title),
-            if p.desc.is_empty() { String::new() } else { format!("<desc>{}</desc>", epg::xml_escape(&p.desc)) }
-        );
+    out
+}
+
+/// Guía XMLTV de los canales visibles (de 6 h atrás a 7 días adelante).
+/// Con el token del HDHomeRun abierto, o con `?ids=number`, los canales se identifican por su número.
+async fn xmltv(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
+    let by_number = u.id == 0 || q.ids.as_deref() == Some("number");
+    let chans = xmltv_channels(&visible(&a, Some(&u), &q.group), by_number);
+    // Clave de guía -> ids de salida (por número, dos canales pueden compartir la misma guía).
+    let mut ids: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (id, k, _, _) in &chans {
+        ids.entry(k.as_str()).or_default().push(id.as_str());
     }
-    // EPG ficticio: canales sin programación real reciben bloques de 3 h con el nombre del canal.
-    let first = (t - 6 * 3600).div_euclid(10800) * 10800;
-    for (k, name) in names.iter().filter(|(k, _)| !has.contains(k)) {
-        for i in 0..(7 * 8 + 3) {
-            let s = first + i * 10800;
+    let t = now();
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<tv generator-info-name=\"jineterr\">
+");
+    for (id, _, name, logo) in &chans {
+        out += &format!("<channel id=\"{}\"><display-name>{}</display-name>", epg::xml_escape(id), epg::xml_escape(name));
+        if by_number {
+            // Segundo nombre numérico, como en las guías de zap2xml/mc2xml: Plex lo toma como número de canal.
+            out += &format!("<display-name>{}</display-name>", epg::xml_escape(id));
+        }
+        if !logo.is_empty() {
+            out += &format!("<icon src=\"{}\"/>", epg::xml_escape(logo));
+        }
+        out += "</channel>
+";
+    }
+    let mut has = std::collections::HashSet::new();
+    for p in &a.db.programmes_between(t - 6 * 3600, t + 7 * 86400) {
+        let Some(to) = ids.get(p.channel.as_str()) else { continue };
+        has.insert(p.channel.clone());
+        for id in to {
             out += &format!(
-                "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title><desc>Sin guía disponible</desc></programme>\n",
-                epg::format_time(s), epg::format_time(s + 10800), epg::xml_escape(k), epg::xml_escape(name)
+                "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title>{}</programme>
+",
+                epg::format_time(p.start),
+                epg::format_time(p.stop),
+                epg::xml_escape(id),
+                epg::xml_escape(&p.title),
+                if p.desc.is_empty() { String::new() } else { format!("<desc>{}</desc>", epg::xml_escape(&p.desc)) }
             );
         }
     }
-    out += "</tv>\n";
+    // EPG ficticio: canales sin programación real reciben bloques de 3 h con el nombre del canal.
+    let first = (t - 6 * 3600).div_euclid(10800) * 10800;
+    for (id, _, name, _) in chans.iter().filter(|(_, k, _, _)| !has.contains(k)) {
+        for i in 0..(7 * 8 + 3) {
+            let s = first + i * 10800;
+            out += &format!(
+                "<programme start=\"{}\" stop=\"{}\" channel=\"{}\"><title>{}</title><desc>Sin guía disponible</desc></programme>
+",
+                epg::format_time(s), epg::format_time(s + 10800), epg::xml_escape(id), epg::xml_escape(name)
+            );
+        }
+    }
+    out += "</tv>
+";
     ([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], out)
 }
 

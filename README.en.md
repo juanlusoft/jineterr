@@ -155,6 +155,11 @@ Jineterr ships no channels, playlists or keys. Use it only with content you have
 
 `docker logs jineterr | grep -E "hdhr|ssdp"` shows every SSDP search and every HDHomeRun request with the IP it came from. If nothing shows up
 when Plex searches, multicast/UDP traffic is not reaching the server (Docker bridge network without `--network host`, a different VLAN or a firewall).
+Every guide download (`GET /xmltv.xml`) shows up there too.
+
+**Channels out of order or unmatched in Plex.** The guide Plex receives identifies each channel by its number, the same as on the
+tuner, and Plex matches and sorts by it. If you come from v1.3.1 or earlier (where the identifier was a name), refresh the guide in
+Plex and redo the matching: rescan in the channel-mapping window or, if that is not enough, delete the DVR and add it again.
 
 ## Performance
 

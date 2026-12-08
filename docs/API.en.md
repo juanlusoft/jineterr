@@ -4,7 +4,7 @@
 
 Error messages and other texts returned by the server are in Spanish; this document quotes them verbatim.
 
-Reference for the HTTP API of the Jineterr server, written from the source code (`src/main.rs` and the modules that register routes: `h78.rs`, `h3.rs` and `h10.rs`), not from the README. It describes version 1.3.1 of the code; the running version is given by `GET /api/status`.
+Reference for the HTTP API of the Jineterr server, written from the source code (`src/main.rs` and the modules that register routes: `h78.rs`, `h3.rs` and `h10.rs`), not from the README. It describes version 1.3.2 of the code; the running version is given by `GET /api/status`.
 
 - **Base URL:** `http://HOST:9192` (default port 9192; `--port` changes it). With `--hdhr-port N` the server also listens on that port with a minimal set of routes (see [HDHomeRun](#hdhomerun)).
 - **Format:** JSON, unless the endpoint says otherwise (HTML, M3U, XMLTV, MPEG-TS, MP4, binaries or text).
@@ -78,7 +78,7 @@ Web interface (HTML embedded in the binary). Access: public. Response `text/html
 Access: public.
 
 ```json
-{ "setup_needed": false, "version": "1.3.1" }
+{ "setup_needed": false, "version": "1.3.2" }
 ```
 
 `setup_needed` is `true` while no user exists.
@@ -753,7 +753,7 @@ http://192.168.1.20:9192/stream/12?token=TOKEN
 
 ### GET /xmltv.xml
 
-XMLTV guide of the visible channels: real programmes from 6 hours back to 7 days ahead. Channels without schedule data get 3-hour blocks with their name and the description `Sin guía disponible`. Access: user; the open HDHomeRun token also works. Parameter: `group`. Response `application/xml; charset=utf-8`.
+XMLTV guide of the visible channels: real programmes from 6 hours back to 7 days ahead. Channels without schedule data get 3-hour blocks with their name and the description `Sin guía disponible`. With the open HDHomeRun token, or with `ids=number`, each channel's `id` is its number (the same `GuideNumber` as in the HDHomeRun lineup) instead of its guide key: Plex matches and sorts the guide by that id. Access: user; the open HDHomeRun token also works. Parameters: `group`, `ids`. Response `application/xml; charset=utf-8`.
 
 ### HDHomeRun
 
