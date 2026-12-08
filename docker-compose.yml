@@ -5,8 +5,9 @@ services:
     container_name: jineterr
     restart: unless-stopped
 
-    # El binario es el PID 1 y no captura SIGTERM: sin esto `docker stop` espera
-    # 10 s y lo mata. Con init, tini reenvía la señal y recoge los ffmpeg huérfanos.
+    # Jineterr ya atiende SIGTERM y SIGINT (apagado ordenado en menos de 8 s), así que
+    # `docker stop` no hace falta que lo mate. Se mantiene `init` (tini) para recoger los
+    # procesos ffmpeg huérfanos o zombis que puedan quedar si un proceso hijo muere mal.
     init: true
 
     # Red del host: necesaria para que Plex descubra el sintonizador solo

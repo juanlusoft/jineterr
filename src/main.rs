@@ -21,6 +21,7 @@ use jineterr::{
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::{Arc, Mutex}};
 
+mod h10;
 mod h78;
 
 #[derive(Clone)]
@@ -60,6 +61,11 @@ where
 }
 
 type ApiErr = (StatusCode, String);
+
+/// Un error de base de datos como respuesta: 409 si una restricción se violó (duplicado…), 500 en cualquier otro caso.
+fn dbe(e: jineterr::db::DbErr) -> ApiErr {
+    (if e.conflict { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR }, e.msg)
+}
 
 const UI: &str = include_str!("../static/index.html");
 
@@ -145,14 +151,14 @@ fn hdhr_cfg(a: &App) -> HdhrCfg {
     HdhrCfg { source, open: a.db.get_setting("hdhr_open").as_deref() == Some("1"), token, id }
 }
 
-fn session_response(a: &App, u: &User, h: &HeaderMap) -> Response {
+fn session_response(a: &App, u: &User, h: &HeaderMap) -> Result<Response, ApiErr> {
     let t = auth::random_token();
-    a.db.create_session(&auth::token_hash(&t), u.id, 30 * 86400);
-    (
+    a.db.try_create_session(&auth::token_hash(&t), u.id, 30 * 86400).map_err(dbe)?;
+    Ok((
         [(header::SET_COOKIE, format!("ck_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{}", if is_https(h) { "; Secure" } else { "" }))],
         Json(serde_json::json!({ "username": u.username, "admin": u.admin })),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn status(State(a): State<App>) -> Json<serde_json::Value> {
@@ -171,7 +177,7 @@ async fn setup(State(a): State<App>, h: HeaderMap, Json(c): Json<Cred>) -> Resul
     }
     check_new(&c.username, &c.password)?;
     let id = a.db.create_user(&c.username, &auth::hash_password(&c.password), true, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
-    Ok(session_response(&a, &a.db.user_by_id(id).unwrap(), &h))
+    session_response(&a, &a.db.user_by_id(id).unwrap(), &h)
 }
 
 fn check_new(user: &str, pw: &str) -> Result<(), ApiErr> {
@@ -191,6 +197,7 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
     let bad = || (StatusCode::UNAUTHORIZED, "usuario o contraseña incorrectos".to_string());
     // Un nombre que no podría existir no llega a guardarse en el registro de intentos.
     if !auth::valid_username(&c.username) {
+        jineterr::webhooks::login_failed(&peer.ip().to_string(), None);
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
         return Err(bad());
     }
@@ -209,7 +216,7 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
             if u.expired(now()) {
                 return Err((StatusCode::FORBIDDEN, "la cuenta ha caducado".into()));
             }
-            Ok(session_response(&a, &u, &h))
+            session_response(&a, &u, &h)
         }
         None => {
             {
@@ -226,6 +233,8 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
                     e.0 += 1;
                 }
             }
+            // Webhook `user.login.failed` (limitado a uno por IP y minuto); el usuario solo si esa cuenta existe.
+            jineterr::webhooks::login_failed(&peer.ip().to_string(), a.db.user_by_name(&c.username).map(|u| u.username).as_deref());
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
             Err(bad())
         }
@@ -234,7 +243,9 @@ async fn login(State(a): State<App>, axum::extract::ConnectInfo(peer): axum::ext
 
 async fn logout(State(a): State<App>, h: HeaderMap) -> Response {
     if let Some(t) = cookie_token(&h) {
-        a.db.delete_session(&auth::token_hash(&t));
+        if let Err(e) = a.db.try_delete_session(&auth::token_hash(&t)) {
+            eprintln!("[sesión] no se pudo cerrar la sesión: {e}");
+        }
     }
     ([(header::SET_COOKIE, format!("ck_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}", if is_https(&h) { "; Secure" } else { "" }))], StatusCode::NO_CONTENT).into_response()
 }
@@ -243,10 +254,10 @@ async fn me(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_j
     Json(serde_json::json!({ "id": u.id, "username": u.username, "admin": u.admin, "api_token": u.api_token, "timeshift_minutes": a.hub.timeshift_window() / 60, "max_streams": u.max_streams, "expires_at": u.expires_at, "groups": u.groups }))
 }
 
-async fn regen_token(State(a): State<App>, Extension(u): Extension<User>) -> Json<serde_json::Value> {
+async fn regen_token(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
     let t = auth::random_token();
-    a.db.set_api_token(u.id, &t);
-    Json(serde_json::json!({ "api_token": t }))
+    a.db.try_set_api_token(u.id, &t).map_err(dbe)?;
+    Ok(Json(serde_json::json!({ "api_token": t })))
 }
 
 #[derive(Deserialize)]
@@ -260,7 +271,7 @@ async fn change_password(State(a): State<App>, Extension(u): Extension<User>, Js
         return Err((StatusCode::UNAUTHORIZED, "contraseña actual incorrecta".into()));
     }
     check_new(&u.username, &b.new)?;
-    a.db.set_password(u.id, &auth::hash_password(&b.new));
+    a.db.try_set_password(u.id, &auth::hash_password(&b.new)).map_err(dbe)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -307,7 +318,7 @@ async fn add_user(State(a): State<App>, Extension(u): Extension<User>, Json(b): 
     check_new(&b.username, &b.password)?;
     let (max, groups) = check_limits(b.max_streams, b.groups)?;
     let id = a.db.create_user(&b.username, &auth::hash_password(&b.password), b.admin, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
-    a.db.set_user_limits(id, max, b.expires_at.map(Some), groups.as_deref());
+    a.db.try_set_user_limits(id, max, b.expires_at.map(Some), groups.as_deref()).map_err(dbe)?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
@@ -331,7 +342,7 @@ async fn patch_user(State(a): State<App>, Extension(u): Extension<User>, Path(id
             return Err((StatusCode::CONFLICT, "no se puede caducar al último administrador activo".into()));
         }
     }
-    a.db.set_user_limits(id, max, b.expires_at, groups.as_deref());
+    a.db.try_set_user_limits(id, max, b.expires_at, groups.as_deref()).map_err(dbe)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -340,7 +351,7 @@ async fn delete_user(State(a): State<App>, Extension(u): Extension<User>, Path(i
     if id == u.id {
         return Err((StatusCode::BAD_REQUEST, "no puedes borrarte a ti mismo".into()));
     }
-    Ok(if a.db.delete_user(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+    Ok(if a.db.try_delete_user(id).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
 #[derive(Deserialize)]
@@ -351,7 +362,7 @@ struct NewPw {
 async fn reset_password(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(b): Json<NewPw>) -> Result<StatusCode, ApiErr> {
     admin(&u)?;
     check_new("x", &b.password)?;
-    Ok(if a.db.set_password(id, &auth::hash_password(&b.password)) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+    Ok(if a.db.try_set_password(id, &auth::hash_password(&b.password)).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
 /// Tamaño máximo de una lista M3U y de una guía XMLTV descargadas (esta, aún comprimida).
@@ -386,19 +397,21 @@ async fn import_epg(a: &App, id: i64, raw: Vec<u8>) -> Result<usize, ApiErr> {
     }
     let db = a.db.clone();
     tokio::task::spawn_blocking(move || {
-        let n = db.replace_epg(id, &progs.progs, &progs.channels);
-        db.automap(); // solo rellena canales sin enlazar
+        let n = db.try_replace_epg(id, &progs.progs, &progs.channels)?;
+        db.try_automap()?; // solo rellena canales sin enlazar
         db.scan_rec_rules(now()); // guía nueva: las reglas de grabación buscan coincidencias
-        n
+        Ok::<usize, jineterr::db::DbErr>(n)
     })
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(dbe)
 }
 
 async fn automap(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<jineterr::db::AutoMap>, ApiErr> {
     admin(&u)?;
     let db = a.db.clone();
-    Ok(Json(tokio::task::spawn_blocking(move || db.automap()).await.unwrap()))
+    let r = tokio::task::spawn_blocking(move || db.try_automap()).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(r.map_err(dbe)?))
 }
 
 async fn epg_sources(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<Vec<EpgSource>>, ApiErr> {
@@ -422,11 +435,11 @@ async fn add_epg_source(State(a): State<App>, Extension(u): Extension<User>, Jso
         (None, Some(u)) => fetch_epg(u).await?,
         _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
     };
-    let id = a.db.add_epg_source(&b.name, b.url.as_deref(), b.refresh_hours);
+    let id = a.db.try_add_epg_source(&b.name, b.url.as_deref(), b.refresh_hours).map_err(dbe)?;
     match import_epg(&a, id, raw).await {
         Ok(n) => Ok(Json(serde_json::json!({ "id": id, "programmes": n }))),
         Err(e) => {
-            a.db.delete_epg_source(id);
+            let _ = a.db.try_delete_epg_source(id);
             Err(e)
         }
     }
@@ -436,15 +449,32 @@ async fn refresh_epg(State(a): State<App>, Extension(u): Extension<User>, Path(i
     admin(&u)?;
     let src = a.db.epg_source(id).ok_or((StatusCode::NOT_FOUND, "fuente no encontrada".into()))?;
     let url = src.url.ok_or((StatusCode::BAD_REQUEST, "la fuente no tiene URL".into()))?;
-    let n = import_epg(&a, id, fetch_epg(&url).await?).await?;
-    Ok(Json(serde_json::json!({ "programmes": n })))
+    let r = async { import_epg(&a, id, fetch_epg(&url).await?).await }.await;
+    epg_event(id, &src.name, &r);
+    Ok(Json(serde_json::json!({ "programmes": r? })))
 }
 
-async fn delete_epg_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
+async fn delete_epg_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    Ok(if a.db.try_delete_epg_source(id).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+/// Webhook `epg.refresh.ok` / `epg.refresh.failed`.
+fn epg_event(id: i64, name: &str, r: &Result<usize, ApiErr>) {
+    use jineterr::webhooks::{emit, refresh_data};
+    match r {
+        Ok(n) => emit("epg.refresh.ok", refresh_data(id, name, Some(serde_json::json!({ "programmes": n })), None)),
+        Err((_, e)) => emit("epg.refresh.failed", refresh_data(id, name, None, Some(e))),
     }
-    if a.db.delete_epg_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+}
+
+/// Webhook `account.refresh.ok` / `account.refresh.failed`.
+fn account_event(id: i64, name: &str, r: &Result<SyncResult, ApiErr>) {
+    use jineterr::webhooks::{emit, refresh_data};
+    match r {
+        Ok(s) => emit("account.refresh.ok", refresh_data(id, name, Some(serde_json::json!({ "added": s.added, "updated": s.updated, "removed": s.removed })), None)),
+        Err((_, e)) => emit("account.refresh.failed", refresh_data(id, name, None, Some(e))),
+    }
 }
 
 /// Programa actual y siguiente por canal (clave: id de canal).
@@ -528,7 +558,7 @@ async fn sync(a: &App, id: i64, text: String) -> Result<SyncResult, ApiErr> {
         if ch.is_empty() {
             return Err((StatusCode::BAD_REQUEST, "no se encontraron canales en la lista".to_string()));
         }
-        Ok(db.sync_account(id, &ch))
+        db.try_sync_account(id, &ch).map_err(dbe)
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -572,8 +602,8 @@ async fn add_account(State(a): State<App>, Extension(u): Extension<User>, Json(b
     if parse_m3u(&text).is_empty() {
         return Err((StatusCode::BAD_REQUEST, "no se encontraron canales en la lista".into()));
     }
-    let id = a.db.add_account(&b.name, b.url.as_deref(), b.refresh_hours);
-    a.db.set_account_opts(id, b.max_streams, ua.as_deref());
+    let id = a.db.try_add_account(&b.name, b.url.as_deref(), b.refresh_hours).map_err(dbe)?;
+    a.db.try_set_account_opts(id, b.max_streams, ua.as_deref()).map_err(dbe)?;
     let r = sync(&a, id, text).await?;
     Ok(Json(serde_json::json!({ "id": id, "result": r })))
 }
@@ -582,8 +612,9 @@ async fn refresh_account(State(a): State<App>, Extension(u): Extension<User>, Pa
     admin(&u)?;
     let acc = a.db.account(id).ok_or((StatusCode::NOT_FOUND, "cuenta no encontrada".into()))?;
     let url = acc.url.ok_or((StatusCode::BAD_REQUEST, "la cuenta no tiene URL (lista pegada)".into()))?;
-    let text = fetch_text(&url, acc.user_agent.as_deref()).await?;
-    Ok(Json(sync(&a, id, text).await?))
+    let r = async { sync(&a, id, fetch_text(&url, acc.user_agent.as_deref()).await?).await }.await;
+    account_event(id, &acc.name, &r);
+    Ok(Json(r?))
 }
 
 /// Edita una cuenta: nombre, intervalo de refresco, límite de streams y User-Agent (solo lo indicado).
@@ -599,7 +630,7 @@ async fn update_account(State(a): State<App>, Extension(u): Extension<User>, Pat
     if p.user_agent.is_some() {
         p.user_agent = Some(ua.unwrap_or_default());
     }
-    if a.db.update_account(id, &p) { Ok(StatusCode::NO_CONTENT) } else { Err((StatusCode::NOT_FOUND, "cuenta no encontrada".into())) }
+    if a.db.try_update_account(id, &p).map_err(dbe)? { Ok(StatusCode::NO_CONTENT) } else { Err((StatusCode::NOT_FOUND, "cuenta no encontrada".into())) }
 }
 
 /// Vuelve a sincronizar una cuenta de texto pegado con un M3U nuevo (cuerpo = el texto).
@@ -612,11 +643,9 @@ async fn resync_text(State(a): State<App>, Extension(u): Extension<User>, Path(i
     Ok(Json(sync(&a, id, body).await?))
 }
 
-async fn delete_account(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
-    }
-    if a.db.delete_account(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+async fn delete_account(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    Ok(if a.db.try_delete_account(id).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
 async fn patch_channel(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, Json(p): Json<Patch>) -> Result<StatusCode, ApiErr> {
@@ -625,21 +654,22 @@ async fn patch_channel(State(a): State<App>, Extension(u): Extension<User>, Path
     if p.logo.as_deref().map(str::trim).is_some_and(|l| !l.is_empty() && !jineterr::chanmgmt::valid_logo(l)) {
         return Err((StatusCode::BAD_REQUEST, "el logo debe ser una URL http:// o https:// de hasta 2048 caracteres, sin espacios".into()));
     }
-    Ok(if a.db.update_channel(id, &p) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+    Ok(if a.db.try_update_channel(id, &p).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
-async fn reorder(State(a): State<App>, Extension(u): Extension<User>, Json(ids): Json<Vec<i64>>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
-    }
-    a.db.reorder(&ids);
-    StatusCode::NO_CONTENT
+async fn reorder(State(a): State<App>, Extension(u): Extension<User>, Json(ids): Json<Vec<i64>>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    a.db.try_reorder(&ids).map_err(dbe)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Compatibilidad: pegar texto crea/actualiza la cuenta «Manual».
 async fn import_text(State(a): State<App>, Extension(u): Extension<User>, body: String) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    let id = a.db.accounts().into_iter().find(|x| x.name == "Manual").map(|x| x.id).unwrap_or_else(|| a.db.add_account("Manual", None, 0));
+    let id = match a.db.accounts().into_iter().find(|x| x.name == "Manual").map(|x| x.id) {
+        Some(id) => id,
+        None => a.db.try_add_account("Manual", None, 0).map_err(dbe)?,
+    };
     let r = sync(&a, id, body).await?;
     Ok(Json(serde_json::json!({ "channels": r.added + r.updated, "result": r })))
 }
@@ -1019,7 +1049,7 @@ async fn add_recording(State(a): State<App>, Extension(u): Extension<User>, Json
     }
     let title = b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| ch.name.clone());
     let meta = jineterr::dvr::RecMeta { prog_start, rule_id: None, pad_before: b.pad_before, pad_after: b.pad_after };
-    Ok(Json(serde_json::json!({ "id": a.db.add_recording_meta(&ch, &title, start, stop, &meta) })))
+    Ok(Json(serde_json::json!({ "id": a.db.try_add_recording_meta(&ch, &title, start, stop, &meta).map_err(dbe)? })))
 }
 
 async fn stop_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
@@ -1027,12 +1057,10 @@ async fn stop_recording(State(a): State<App>, Extension(u): Extension<User>, Pat
     if a.rec.stop(id) { Ok(StatusCode::NO_CONTENT) } else { Err((StatusCode::CONFLICT, "la grabación no está en curso".into())) }
 }
 
-async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
-    }
+async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
     a.rec.stop(id);
-    let Some(r) = a.db.delete_recording(id) else { return StatusCode::NOT_FOUND };
+    let Some(r) = a.db.try_delete_recording(id).map_err(dbe)? else { return Ok(StatusCode::NOT_FOUND) };
     if let Some(f) = r.file {
         let dir = a.rec.dir.clone();
         tokio::spawn(async move {
@@ -1041,7 +1069,7 @@ async fn delete_recording(State(a): State<App>, Extension(u): Extension<User>, P
             let _ = jineterr::recorder::remove_in(&dir, &f);
         });
     }
-    StatusCode::NO_CONTENT
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn rec_path(a: &App, u: &User, id: i64) -> Result<PathBuf, ApiErr> {
@@ -1271,17 +1299,23 @@ async fn restore_upload(State(a): State<App>, Extension(u): Extension<User>, bod
 /// Una copia al día (comprueba cada hora).
 async fn auto_backup(a: App) {
     loop {
-        let last = list_backups(&a).iter().map(|(n, _)| n.clone()).max();
-        let due = match last {
-            None => true,
-            Some(n) => epg::parse_time(&format!("{} +0000", &n[9..23])).is_none_or(|t| now() - t >= 86400),
-        };
-        if due {
-            let b = a.clone();
-            if let Err(e) = tokio::task::spawn_blocking(move || make_backup(&b)).await.unwrap() {
-                eprintln!("[backup] {e}");
+        // Cada pasada va protegida: si falla (pánico incluido) se registra y se reintenta en la siguiente hora.
+        jineterr::robust::guard("backup", async {
+            let last = list_backups(&a).iter().map(|(n, _)| n.clone()).max();
+            let due = match last {
+                None => true,
+                Some(n) => epg::parse_time(&format!("{} +0000", &n[9..23])).is_none_or(|t| now() - t >= 86400),
+            };
+            if due {
+                let b = a.clone();
+                match tokio::task::spawn_blocking(move || make_backup(&b)).await {
+                    Ok(Err(e)) => eprintln!("[backup] {e}"),
+                    Err(e) => eprintln!("[backup] {e}"),
+                    Ok(Ok(_)) => {}
+                }
             }
-        }
+        })
+        .await;
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
 }
@@ -1371,32 +1405,28 @@ async fn add_source(State(a): State<App>, Extension(u): Extension<User>, Path(id
         Some(k) => Some(jineterr::clearkey::normalize_key(k).ok_or((StatusCode::BAD_REQUEST, "clave ClearKey no válida (KID:KEY)".into()))?),
         None => None,
     };
-    let sid = a.db.add_source(id, &b.url, key.as_deref(), &b.label).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let sid = a.db.try_add_source(id, &b.url, key.as_deref(), &b.label).map_err(dbe)?.ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
     Ok(Json(serde_json::json!({ "id": sid })))
 }
 
-async fn delete_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
-    }
-    if a.db.delete_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+async fn delete_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    Ok(if a.db.try_delete_source(id).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
-async fn promote_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> StatusCode {
-    if !u.admin {
-        return StatusCode::FORBIDDEN;
-    }
-    if a.db.promote_source(id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }
+async fn promote_source(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    Ok(if a.db.try_promote_source(id).map_err(dbe)? { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
 }
 
 async fn merge_duplicates(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<jineterr::db::MergeResult>, ApiErr> {
     admin(&u)?;
-    Ok(Json(a.db.merge_duplicates()))
+    Ok(Json(a.db.try_merge_duplicates().map_err(dbe)?))
 }
 
 async fn unmerge(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    Ok(Json(serde_json::json!({ "separados": a.db.unmerge(id) })))
+    Ok(Json(serde_json::json!({ "separados": a.db.try_unmerge(id).map_err(dbe)? })))
 }
 
 async fn groups(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<jineterr::db::GroupInfo>> {
@@ -1411,7 +1441,7 @@ struct GroupSet {
 
 async fn set_group(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<GroupSet>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    Ok(Json(serde_json::json!({ "canales": a.db.set_group(&b.name, b.enabled) })))
+    Ok(Json(serde_json::json!({ "canales": a.db.try_set_group(&b.name, b.enabled).map_err(dbe)? })))
 }
 
 async fn get_settings(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
@@ -1432,11 +1462,11 @@ async fn put_settings(State(a): State<App>, Extension(u): Extension<User>, Json(
         return Err((StatusCode::BAD_REQUEST, "máximo 1000 (0 = sin límite)".into()));
     }
     if let Some(m) = b.max_streams {
-        a.db.set_setting("max_streams", &m.to_string());
+        a.db.try_set_setting("max_streams", &m.to_string()).map_err(dbe)?;
         a.hub.set_max(m);
     }
     if let Some(d) = b.direct_play {
-        a.db.set_direct_play(d);
+        a.db.try_set_direct_play(d).map_err(dbe)?;
     }
     Ok(Json(serde_json::json!({ "max_streams": a.hub.max(), "direct_play": a.db.direct_play(), "active_streams": a.hub.active().await })))
 }
@@ -1453,7 +1483,18 @@ async fn latest_cached(a: &App, force: bool) -> Result<jineterr::update::Latest,
     }
     let l = jineterr::update::latest().await?;
     *a.update.lock().unwrap() = Some((now(), l.clone()));
+    notify_update(a, &l);
     Ok(l)
+}
+
+/// Webhook `update.available`, una sola vez por versión nueva.
+fn notify_update(a: &App, l: &jineterr::update::Latest) {
+    if !jineterr::update::is_newer(&l.version, jineterr::update::CURRENT) || a.db.get_setting("webhook_update_notified").as_deref() == Some(l.version.as_str()) {
+        return;
+    }
+    if a.db.try_set_setting("webhook_update_notified", &l.version).is_ok() {
+        jineterr::webhooks::emit("update.available", jineterr::webhooks::update_data(jineterr::update::CURRENT, &l.version, &l.url));
+    }
 }
 
 #[derive(Deserialize)]
@@ -1607,13 +1648,26 @@ async fn main() {
             }
         }
     }
+    // Las señales se escuchan desde el principio: como PID 1 (Docker) un SIGTERM sin manejador se ignoraría.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("no se pudo escuchar SIGTERM");
     let db = Arc::new(Db::open(&data.join("jineterr.db")).expect("no se pudo abrir la base de datos"));
     let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default(), update: Default::default(), watch: Watchers::new(db.clone()) };
     app.hub.set_max(app.db.get_setting("max_streams").and_then(|v| v.parse().ok()).unwrap_or(0));
+    jineterr::webhooks::start(app.db.clone());
+    // Los listeners dejan de aceptar conexiones cuando se cancela este token (apagado ordenado).
+    let stop = tokio_util::sync::CancellationToken::new();
+    let mut servers = Vec::new();
     tokio::spawn(auto_backup(app.clone()));
     let hdhr_port = arg(&args, "--hdhr-port");
-    tokio::spawn(hdhr_udp(app.clone(), hdhr_port.clone().unwrap_or_else(|| port.clone())));
-    tokio::spawn(hdhr_ssdp(app.clone(), hdhr_port.clone().unwrap_or_else(|| port.clone())));
+    let hdhr_http = hdhr_port.clone().unwrap_or_else(|| port.clone());
+    tokio::spawn(jineterr::robust::supervise("hdhr-udp", {
+        let (a, p) = (app.clone(), hdhr_http.clone());
+        move || hdhr_udp(a.clone(), p.clone())
+    }));
+    tokio::spawn(jineterr::robust::supervise("hdhr-ssdp", {
+        let (a, p) = (app.clone(), hdhr_http.clone());
+        move || hdhr_ssdp(a.clone(), p.clone())
+    }));
     if let Some(hp) = hdhr_port {
         // Puerto extra (p. ej. 80, el que Plex prueba tras descubrir el dispositivo) con SOLO lo necesario para HDHomeRun.
         let mini = Router::new()
@@ -1624,13 +1678,15 @@ async fn main() {
             .route("/lineup.post", get(hdhr_root).post(hdhr_root))
             .merge(Router::new().route("/stream/{id}", get(play_ts)).layer(middleware::from_fn_with_state(app.clone(), require_auth)))
             .fallback(unknown)
-            .with_state(app.clone());
+            .with_state(app.clone())
+            .layer(middleware::from_fn(jineterr::robust::catch_panic));
         match tokio::net::TcpListener::bind(format!("0.0.0.0:{hp}")).await {
             Ok(l) => {
                 eprintln!("HDHomeRun también en http://0.0.0.0:{hp}");
-                tokio::spawn(async move {
-                    let _ = axum::serve(l, mini.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
-                });
+                let st = stop.clone();
+                servers.push(tokio::spawn(async move {
+                    let _ = axum::serve(l, mini.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(st.cancelled_owned()).await;
+                }));
             }
             Err(e) => eprintln!("[hdhr] no se pudo abrir el puerto {hp}: {e}"),
         }
@@ -1692,6 +1748,7 @@ async fn main() {
         .route("/stream/{id}", get(play_ts))
         .route("/play/{id}", get(play_mp4))
         .merge(h78::routes())
+        .merge(h10::routes())
         .layer(middleware::from_fn_with_state(app.clone(), require_auth));
     let router = Router::new()
         .route("/", get(ui))
@@ -1707,39 +1764,105 @@ async fn main() {
         .route("/lineup.post", get(hdhr_root).post(hdhr_root))
         .merge(protected)
         .fallback(unknown)
-        .with_state(app);
+        .with_state(app.clone())
+        // Un pánico en un manejador (p. ej. un error de base de datos) es un 500, no una conexión rota.
+        .layer(middleware::from_fn(jineterr::robust::catch_panic));
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();
     eprintln!("Jineterr en http://0.0.0.0:{port}");
-    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+    let st = stop.clone();
+    let mut main_srv = tokio::spawn(async move {
+        axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(st.cancelled_owned()).await
+    });
+    tokio::select! {
+        _ = term.recv() => eprintln!("[apagado] recibido SIGTERM"),
+        _ = tokio::signal::ctrl_c() => eprintln!("[apagado] recibido SIGINT"),
+        r = &mut main_srv => {
+            eprintln!("[servidor] terminó inesperadamente: {r:?}");
+            std::process::exit(1);
+        }
+    }
+    shutdown(app, stop, servers, main_srv).await;
+}
+
+/// Apagado ordenado, acotado a ~8 s (Docker da 10 s antes de matar): deja de aceptar conexiones, detiene las
+/// grabaciones (se vacían a disco y sus filas quedan en un estado final), cierra las sesiones del hub (se matan
+/// los ffmpeg y se borran FIFO y carpetas de timeshift), entrega los webhooks pendientes, vuelca el WAL de SQLite y sale con 0.
+async fn shutdown(app: App, stop: tokio_util::sync::CancellationToken, servers: Vec<tokio::task::JoinHandle<()>>, main_srv: tokio::task::JoinHandle<std::io::Result<()>>) {
+    use std::time::Duration;
+    // Tope duro: si algo se atasca, se sale igualmente antes de que Docker mate el proceso.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(8));
+        eprintln!("[apagado] tiempo agotado: salida forzada");
+        std::process::exit(1);
+    });
+    eprintln!("[apagado] cerrando listeners, grabaciones y sesiones");
+    stop.cancel();
+    app.rec.shutdown(Duration::from_secs(3)).await;
+    app.hub.shutdown(Duration::from_millis(1500)).await;
+    // Los streams largos no bloquean: se espera un instante a que las conexiones se vayan y se sigue.
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        let _ = main_srv.await;
+        for s in servers {
+            let _ = s.await;
+        }
+    })
+    .await;
+    jineterr::webhooks::drain(Duration::from_secs(1)).await;
+    if let Err(e) = app.db.checkpoint() {
+        eprintln!("[apagado] no se pudo volcar el WAL: {e}");
+    }
+    // Carpetas temporales de FIFO que pudieran quedar (catch-up con ClearKey en curso).
+    let prefix = format!("jineterr-{}-", std::process::id());
+    for e in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    eprintln!("[apagado] listo");
+    std::process::exit(0);
 }
 
 /// Refresca cada 15 min las cuentas con URL cuyo intervalo ya venció.
 async fn auto_refresh(a: App) {
+    // Última consulta de versión hecha para avisar a los webhooks (solo si alguno la pide).
+    let mut last_upd = 0i64;
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(900)).await;
-        for acc in a.db.accounts() {
-            let due = acc.refresh_hours > 0 && acc.last_refresh + acc.refresh_hours * 3600 <= jineterr::db::now();
-            if let (true, Some(url)) = (due, acc.url.as_deref()) {
-                match fetch_text(url, acc.user_agent.as_deref()).await {
-                    Ok(t) => {
-                        let _ = sync(&a, acc.id, t).await;
+        // Cada pasada va protegida: un pánico en una iteración se registra y el bucle sigue.
+        jineterr::robust::guard("auto-refresh", async {
+            for acc in a.db.accounts() {
+                let due = acc.refresh_hours > 0 && acc.last_refresh + acc.refresh_hours * 3600 <= jineterr::db::now();
+                if let (true, Some(url)) = (due, acc.url.as_deref()) {
+                    let r = match fetch_text(url, acc.user_agent.as_deref()).await {
+                        Ok(t) => sync(&a, acc.id, t).await,
+                        Err(e) => Err(e),
+                    };
+                    account_event(acc.id, &acc.name, &r);
+                    if let Err((_, e)) = &r {
+                        eprintln!("[auto-refresh] {}: {}", acc.name, jineterr::webhooks::scrub(e));
                     }
-                    Err((_, e)) => eprintln!("[auto-refresh] {}: {e}", acc.name),
                 }
             }
-        }
-        for src in a.db.epg_sources() {
-            let due = src.refresh_hours > 0 && src.last_refresh + src.refresh_hours * 3600 <= jineterr::db::now();
-            if let (true, Some(url)) = (due, src.url.as_deref()) {
-                let r = match fetch_epg(url).await {
-                    Ok(raw) => import_epg(&a, src.id, raw).await.map(|_| ()),
-                    Err(e) => Err(e),
-                };
-                if let Err((_, e)) = r {
-                    eprintln!("[auto-refresh EPG] {}: {e}", src.name);
+            for src in a.db.epg_sources() {
+                let due = src.refresh_hours > 0 && src.last_refresh + src.refresh_hours * 3600 <= jineterr::db::now();
+                if let (true, Some(url)) = (due, src.url.as_deref()) {
+                    let r = match fetch_epg(url).await {
+                        Ok(raw) => import_epg(&a, src.id, raw).await,
+                        Err(e) => Err(e),
+                    };
+                    epg_event(src.id, &src.name, &r);
+                    if let Err((_, e)) = &r {
+                        eprintln!("[auto-refresh EPG] {}: {}", src.name, jineterr::webhooks::scrub(e));
+                    }
                 }
             }
-        }
+            // Aviso de versión nueva: una consulta al día, y solo si algún webhook lo pide.
+            if now() - last_upd >= 86400 && !a.db.webhooks_for("update.available").is_empty() {
+                last_upd = now();
+                let _ = latest_cached(&a, false).await;
+            }
+        })
+        .await;
     }
 }
 

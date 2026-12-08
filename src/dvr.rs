@@ -139,13 +139,15 @@ impl Db {
 
     /// Como `add_recording`, con la regla que la creó, el inicio del programa y los márgenes aplicados.
     pub fn add_recording_meta(&self, ch: &Chan, title: &str, start: i64, stop: i64, m: &RecMeta) -> i64 {
+        self.try_add_recording_meta(ch, title, start, stop, m).expect("no se pudo guardar la grabación")
+    }
+    pub fn try_add_recording_meta(&self, ch: &Chan, title: &str, start: i64, stop: i64, m: &RecMeta) -> crate::db::DbResult<i64> {
         let c = self.conn();
         c.execute(
             "INSERT INTO recordings(channel_id,channel_name,title,start,stop,prog_start,rule_id,pad_before,pad_after) VALUES(?,?,?,?,?,?,?,?,?)",
             params![ch.id, ch.name, title, start, stop, m.prog_start, m.rule_id, m.pad_before, m.pad_after],
-        )
-        .unwrap();
-        c.last_insert_rowid()
+        )?;
+        Ok(c.last_insert_rowid())
     }
 
     pub fn rec_rules(&self) -> Vec<RecRule> {

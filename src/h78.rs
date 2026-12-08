@@ -168,7 +168,7 @@ pub async fn dvr_loop(a: App) {
     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     loop {
         let (db, rec) = (a.db.clone(), a.rec.clone());
-        let _ = tokio::task::spawn_blocking(move || {
+        if let Err(e) = tokio::task::spawn_blocking(move || {
             let t = now();
             let created = db.scan_rec_rules(t);
             let deleted = jineterr::dvr::run_retention(&db, &rec, t);
@@ -176,7 +176,11 @@ pub async fn dvr_loop(a: App) {
                 eprintln!("[dvr] {created} grabaciones programadas por reglas, {deleted} borradas por retención");
             }
         })
-        .await;
+        .await
+        {
+            // Un fallo (pánico incluido) en una pasada no mata el bucle.
+            eprintln!("[dvr] pasada fallida, se sigue con la siguiente: {e}");
+        }
         tokio::time::sleep(std::time::Duration::from_secs(600)).await;
     }
 }

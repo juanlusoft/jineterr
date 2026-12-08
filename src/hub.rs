@@ -561,7 +561,29 @@ impl Hub {
     }
 
     pub fn penalize(&self, channel: i64, url: &str) {
-        self.bad.lock().unwrap().insert((channel, url.to_string()), crate::db::now() + PENALTY_SECS);
+        let at = crate::db::now();
+        let prev = self.bad.lock().unwrap().insert((channel, url.to_string()), at + PENALTY_SECS);
+        // Webhook solo la primera vez que se aparta (una fuente que sigue fallando no genera un aviso por intento).
+        if prev.is_none_or(|until| until <= at) {
+            crate::webhooks::emit("source.failover", crate::webhooks::failover_data(channel, url));
+        }
+    }
+
+    /// Apagado: cancela todas las sesiones (ffmpeg se mata, los FIFO y las carpetas de timeshift se borran) y espera
+    /// hasta `wait` a que se vayan. Los espectadores ven el final del flujo.
+    pub async fn shutdown(&self, wait: Duration) {
+        let all: Vec<Arc<Session>> = self.sessions.lock().await.values().cloned().collect();
+        for s in &all {
+            s.cancel.cancel();
+        }
+        drop(all);
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < wait && !self.sessions.lock().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Margen para que cada `pump` suelte su ffmpeg (kill_on_drop) tras salir del mapa.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = std::fs::remove_dir_all(&self.ts_dir);
     }
 
     fn join(s: &Arc<Session>, back: Option<i64>) -> St {
@@ -620,9 +642,15 @@ impl Hub {
                     _ => *cur = None,
                 }
             }
-            // Fase 2: directo.
+            // Fase 2: directo. Si la sesión se cancela (origen caído, apagado), el flujo termina en vez de quedarse esperando.
+            let cancel = st._guard.0.cancel.clone();
             loop {
-                match st.rx.recv().await {
+                let got = tokio::select! {
+                    biased;
+                    r = st.rx.recv() => r,
+                    _ = cancel.cancelled() => return None,
+                };
+                match got {
                     Ok(m) => {
                         if st.need_frag {
                             if !m.frag_start {

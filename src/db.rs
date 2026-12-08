@@ -6,6 +6,42 @@ use std::{path::Path, sync::Mutex};
 
 pub struct Db(pub Mutex<Connection>);
 
+/// Error de base de datos listo para mostrar al usuario. `conflict` = una restricción se violó (duplicado…);
+/// el resto (disco lleno, base de datos dañada o de solo lectura…) es un fallo del servidor.
+#[derive(Debug)]
+pub struct DbErr {
+    pub conflict: bool,
+    pub msg: String,
+}
+
+pub type DbResult<T> = Result<T, DbErr>;
+
+impl std::fmt::Display for DbErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+impl From<rusqlite::Error> for DbErr {
+    fn from(e: rusqlite::Error) -> DbErr {
+        use rusqlite::ErrorCode as C;
+        eprintln!("[db] {e}");
+        let code = match &e {
+            rusqlite::Error::SqliteFailure(f, _) => Some(f.code),
+            _ => None,
+        };
+        let (conflict, msg) = match code {
+            Some(C::ConstraintViolation) => (true, "ya existe un elemento con esos datos"),
+            Some(C::DiskFull) => (false, "no hay espacio en disco para guardar los cambios"),
+            Some(C::ReadOnly) => (false, "la base de datos es de solo lectura"),
+            Some(C::DatabaseCorrupt | C::NotADatabase) => (false, "la base de datos está dañada: restaura una copia de seguridad"),
+            Some(C::DatabaseBusy | C::DatabaseLocked) => (false, "la base de datos está ocupada, inténtalo de nuevo"),
+            _ => (false, "error de base de datos"),
+        };
+        DbErr { conflict, msg: msg.to_string() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Account {
     pub id: i64,
@@ -183,7 +219,11 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
                keep_last INTEGER NOT NULL DEFAULT 0, pad_before INTEGER, pad_after INTEGER);
              CREATE TABLE IF NOT EXISTS rec_seen(
                channel_id INTEGER NOT NULL, title TEXT NOT NULL, prog_start INTEGER NOT NULL,
-               PRIMARY KEY(channel_id, title, prog_start));",
+               PRIMARY KEY(channel_id, title, prog_start));
+             CREATE TABLE IF NOT EXISTS webhooks(
+               id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, secret TEXT,
+               events TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+               last_status INTEGER, last_error TEXT, last_at INTEGER);",
     )?;
     for (col, ty) in [("max_streams", "INTEGER NOT NULL DEFAULT 0"), ("user_agent", "TEXT")] {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
@@ -231,6 +271,12 @@ impl Db {
         Ok(Db(Mutex::new(c)))
     }
 
+    /// Vuelca el WAL al archivo principal y lo trunca (al apagar, para que la copia en disco quede completa).
+    pub fn checkpoint(&self) -> DbResult<()> {
+        self.conn().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
     pub fn accounts(&self) -> Vec<Account> {
         let c = self.conn();
         let mut st = c
@@ -249,54 +295,69 @@ impl Db {
     }
 
     pub fn add_account(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
+        self.try_add_account(name, url, refresh_hours).expect("no se pudo guardar la cuenta")
+    }
+    pub fn try_add_account(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> DbResult<i64> {
         let c = self.conn();
-        c.execute("INSERT INTO accounts(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
-        c.last_insert_rowid()
+        c.execute("INSERT INTO accounts(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours])?;
+        Ok(c.last_insert_rowid())
     }
 
     /// Fija el límite de streams y el User-Agent de una cuenta (ya validados con `check_account_opts`).
     pub fn set_account_opts(&self, id: i64, max_streams: i64, user_agent: Option<&str>) {
-        self.conn().execute("UPDATE accounts SET max_streams=?, user_agent=? WHERE id=?", params![max_streams, user_agent, id]).unwrap();
+        self.try_set_account_opts(id, max_streams, user_agent).expect("no se pudo guardar la cuenta")
+    }
+    pub fn try_set_account_opts(&self, id: i64, max_streams: i64, user_agent: Option<&str>) -> DbResult<()> {
+        self.conn().execute("UPDATE accounts SET max_streams=?, user_agent=? WHERE id=?", params![max_streams, user_agent, id])?;
+        Ok(())
     }
 
     /// Aplica los cambios ya validados; `false` si la cuenta no existe.
     pub fn update_account(&self, id: i64, p: &AccountPatch) -> bool {
+        self.try_update_account(id, p).expect("no se pudo guardar la cuenta")
+    }
+    pub fn try_update_account(&self, id: i64, p: &AccountPatch) -> DbResult<bool> {
         let c = self.conn();
-        if c.query_row("SELECT 1 FROM accounts WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_none() {
-            return false;
+        if c.query_row("SELECT 1 FROM accounts WHERE id=?", [id], |_| Ok(())).optional()?.is_none() {
+            return Ok(false);
         }
         if let Some(v) = &p.name {
-            c.execute("UPDATE accounts SET name=? WHERE id=?", params![v, id]).unwrap();
+            c.execute("UPDATE accounts SET name=? WHERE id=?", params![v, id])?;
         }
         if let Some(v) = p.refresh_hours {
-            c.execute("UPDATE accounts SET refresh_hours=? WHERE id=?", params![v, id]).unwrap();
+            c.execute("UPDATE accounts SET refresh_hours=? WHERE id=?", params![v, id])?;
         }
         if let Some(v) = p.max_streams {
-            c.execute("UPDATE accounts SET max_streams=? WHERE id=?", params![v, id]).unwrap();
+            c.execute("UPDATE accounts SET max_streams=? WHERE id=?", params![v, id])?;
         }
         if let Some(v) = &p.user_agent {
-            c.execute("UPDATE accounts SET user_agent=? WHERE id=?", params![Some(v.as_str()).filter(|v| !v.is_empty()), id]).unwrap();
+            c.execute("UPDATE accounts SET user_agent=? WHERE id=?", params![Some(v.as_str()).filter(|v| !v.is_empty()), id])?;
         }
-        true
+        Ok(true)
     }
 
     pub fn delete_account(&self, id: i64) -> bool {
-        self.conn().execute("DELETE FROM accounts WHERE id=?", [id]).unwrap() > 0
+        self.try_delete_account(id).expect("no se pudo borrar la cuenta")
+    }
+    pub fn try_delete_account(&self, id: i64) -> DbResult<bool> {
+        Ok(self.conn().execute("DELETE FROM accounts WHERE id=?", [id])? > 0)
     }
 
     /// Sincroniza los canales de una cuenta con la lista parseada, respetando las ediciones.
     pub fn sync_account(&self, account: i64, parsed: &[Channel]) -> SyncResult {
+        self.try_sync_account(account, parsed).expect("no se pudo sincronizar la cuenta")
+    }
+    pub fn try_sync_account(&self, account: i64, parsed: &[Channel]) -> DbResult<SyncResult> {
         let mut c = self.conn();
-        let tx = c.transaction().unwrap();
-        let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels", [], |r| r.get(0)).unwrap();
+        let tx = c.transaction()?;
+        let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels", [], |r| r.get(0))?;
         let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
         let rules = crate::chanmgmt::load_rules(&tx, account);
         let (mut added, mut updated) = (0, 0);
         for p in parsed {
             let found: Option<i64> = tx
                 .query_row("SELECT id FROM channels WHERE account_id=? AND src_name=? AND url=?", params![account, p.name, p.url], |r| r.get(0))
-                .optional()
-                .unwrap();
+                .optional()?;
             if let Some(id) = found {
                 tx.execute(
                     "UPDATE channels SET key=?, tvg_id=?, tvg_name=?, catchup_source=?, catchup_days=?, src_logo=?,
@@ -304,8 +365,7 @@ impl Db {
                        grp=CASE WHEN edited_grp=1 THEN grp ELSE ? END,
                        logo=CASE WHEN edited_logo=1 THEN logo ELSE ? END WHERE id=?",
                     params![p.key, p.tvg_id, p.tvg_name, p.catchup, p.catchup_days, p.logo, p.name, p.group, p.logo, id],
-                )
-                .unwrap();
+                )?;
                 seen.insert(id);
                 updated += 1;
             } else {
@@ -317,41 +377,39 @@ impl Db {
                 tx.execute(
                     "INSERT INTO channels(account_id,src_name,name,grp,logo,tvg_id,tvg_name,url,key,position,number,catchup_source,catchup_days,enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1))",
                     params![account, p.name, p.name, p.group, p.logo, p.tvg_id, p.tvg_name, p.url, p.key, next, p.number, p.catchup, p.catchup_days, p.group],
-                )
-                .unwrap();
+                )?;
                 let nid = tx.last_insert_rowid();
                 let grp = out.group.as_deref().unwrap_or(&p.group);
                 let enabled: i64 = if out.disable {
                     0
                 } else if out.group.is_some() {
-                    tx.query_row("SELECT COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1)", [grp], |r| r.get(0)).unwrap()
+                    tx.query_row("SELECT COALESCE((SELECT enabled FROM group_rules WHERE grp=?),1)", [grp], |r| r.get(0))?
                 } else {
                     -1
                 };
                 tx.execute(
                     "UPDATE channels SET src_logo=?, grp=?, edited_grp=?, enabled=CASE WHEN ?<0 THEN enabled ELSE ? END WHERE id=?",
                     params![p.logo, grp, out.group.is_some() as i64, enabled, enabled, nid],
-                )
-                .unwrap();
+                )?;
                 seen.insert(nid);
                 next += 1;
                 added += 1;
             }
         }
         let existing: Vec<i64> = {
-            let mut st = tx.prepare("SELECT id FROM channels WHERE account_id=?").unwrap();
-            st.query_map([account], |r| r.get(0)).unwrap().flatten().collect()
+            let mut st = tx.prepare("SELECT id FROM channels WHERE account_id=?")?;
+            st.query_map([account], |r| r.get(0))?.flatten().collect()
         };
         let mut removed = 0;
         for id in existing {
             if !seen.contains(&id) {
-                tx.execute("DELETE FROM channels WHERE id=?", [id]).unwrap();
+                tx.execute("DELETE FROM channels WHERE id=?", [id])?;
                 removed += 1;
             }
         }
-        tx.execute("UPDATE accounts SET last_refresh=? WHERE id=?", params![now(), account]).unwrap();
-        tx.commit().unwrap();
-        SyncResult { added, updated, removed }
+        tx.execute("UPDATE accounts SET last_refresh=? WHERE id=?", params![now(), account])?;
+        tx.commit()?;
+        Ok(SyncResult { added, updated, removed })
     }
 
     pub fn channels(&self) -> Vec<Chan> {
@@ -366,49 +424,56 @@ impl Db {
     }
 
     pub fn update_channel(&self, id: i64, p: &Patch) -> bool {
+        self.try_update_channel(id, p).expect("no se pudo guardar el canal")
+    }
+    pub fn try_update_channel(&self, id: i64, p: &Patch) -> DbResult<bool> {
         let c = self.conn();
         let mut n = 0;
         if let Some(v) = &p.name {
-            n += c.execute("UPDATE channels SET name=?,edited_name=1 WHERE id=?", params![v, id]).unwrap();
+            n += c.execute("UPDATE channels SET name=?,edited_name=1 WHERE id=?", params![v, id])?;
         }
         if let Some(v) = &p.group {
-            n += c.execute("UPDATE channels SET grp=?,edited_grp=1 WHERE id=?", params![v, id]).unwrap();
+            n += c.execute("UPDATE channels SET grp=?,edited_grp=1 WHERE id=?", params![v, id])?;
         }
         if let Some(v) = &p.logo {
             let v = v.trim();
             // Vacío = quitar el logo manual y volver al de la lista.
             n += if v.is_empty() {
-                c.execute("UPDATE channels SET logo=COALESCE(src_logo,''),edited_logo=0 WHERE id=?", [id]).unwrap()
+                c.execute("UPDATE channels SET logo=COALESCE(src_logo,''),edited_logo=0 WHERE id=?", [id])?
             } else {
-                c.execute("UPDATE channels SET logo=?,edited_logo=1 WHERE id=?", params![v, id]).unwrap()
+                c.execute("UPDATE channels SET logo=?,edited_logo=1 WHERE id=?", params![v, id])?
             };
         }
         if let Some(v) = p.number {
-            n += c.execute("UPDATE channels SET number=? WHERE id=?", params![if v <= 0 { None } else { Some(v) }, id]).unwrap();
+            n += c.execute("UPDATE channels SET number=? WHERE id=?", params![if v <= 0 { None } else { Some(v) }, id])?;
         }
         if let Some(v) = &p.epg_id {
             let v = v.trim();
-            n += c.execute("UPDATE channels SET epg_id=? WHERE id=?", params![if v.is_empty() { None } else { Some(v) }, id]).unwrap();
+            n += c.execute("UPDATE channels SET epg_id=? WHERE id=?", params![if v.is_empty() { None } else { Some(v) }, id])?;
         }
         if let Some(v) = p.enabled {
-            n += c.execute("UPDATE channels SET enabled=? WHERE id=?", params![v as i64, id]).unwrap();
+            n += c.execute("UPDATE channels SET enabled=? WHERE id=?", params![v as i64, id])?;
         }
         if let Some(v) = p.profile {
-            n += c.execute("UPDATE channels SET profile=? WHERE id=?", params![v.as_str(), id]).unwrap();
+            n += c.execute("UPDATE channels SET profile=? WHERE id=?", params![v.as_str(), id])?;
         }
-        n > 0 || c.query_row("SELECT 1 FROM channels WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_some()
+        Ok(n > 0 || c.query_row("SELECT 1 FROM channels WHERE id=?", [id], |_| Ok(())).optional()?.is_some())
     }
 
     /// Reordena: los ids indicados pasan a ocupar las primeras posiciones, en ese orden.
     pub fn reorder(&self, ids: &[i64]) {
+        self.try_reorder(ids).expect("no se pudo guardar el orden")
+    }
+    pub fn try_reorder(&self, ids: &[i64]) -> DbResult<()> {
         let mut c = self.conn();
-        let tx = c.transaction().unwrap();
+        let tx = c.transaction()?;
         for (i, id) in ids.iter().enumerate() {
-            tx.execute("UPDATE channels SET position=? WHERE id=?", params![i as i64, id]).unwrap();
+            tx.execute("UPDATE channels SET position=? WHERE id=?", params![i as i64, id])?;
         }
         let rest = ids.len() as i64;
-        tx.execute("UPDATE channels SET position=position+? WHERE id NOT IN (SELECT value FROM json_each(?))", params![rest, serde_json::to_string(ids).unwrap()]).unwrap();
-        tx.commit().unwrap();
+        tx.execute("UPDATE channels SET position=position+? WHERE id NOT IN (SELECT value FROM json_each(?))", params![rest, serde_json::to_string(ids).unwrap()])?;
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -496,21 +561,34 @@ impl Db {
         st.query_map([], urow).unwrap().flatten().collect()
     }
     pub fn delete_user(&self, id: i64) -> bool {
-        self.conn().execute("DELETE FROM users WHERE id=?", [id]).unwrap() > 0
+        self.try_delete_user(id).expect("no se pudo borrar el usuario")
+    }
+    pub fn try_delete_user(&self, id: i64) -> DbResult<bool> {
+        Ok(self.conn().execute("DELETE FROM users WHERE id=?", [id])? > 0)
     }
     pub fn set_password(&self, id: i64, hash: &str) -> bool {
+        self.try_set_password(id, hash).expect("no se pudo guardar la contraseña")
+    }
+    pub fn try_set_password(&self, id: i64, hash: &str) -> DbResult<bool> {
         let c = self.conn();
-        let n = c.execute("UPDATE users SET hash=? WHERE id=?", params![hash, id]).unwrap();
-        c.execute("DELETE FROM sessions WHERE user_id=?", [id]).unwrap();
-        n > 0
+        let n = c.execute("UPDATE users SET hash=? WHERE id=?", params![hash, id])?;
+        c.execute("DELETE FROM sessions WHERE user_id=?", [id])?;
+        Ok(n > 0)
     }
     pub fn set_api_token(&self, id: i64, t: &str) -> bool {
-        self.conn().execute("UPDATE users SET api_token=? WHERE id=?", params![t, id]).unwrap() > 0
+        self.try_set_api_token(id, t).expect("no se pudo guardar el token")
+    }
+    pub fn try_set_api_token(&self, id: i64, t: &str) -> DbResult<bool> {
+        Ok(self.conn().execute("UPDATE users SET api_token=? WHERE id=?", params![t, id])? > 0)
     }
     pub fn create_session(&self, token_hash: &str, user: i64, ttl_secs: i64) {
+        self.try_create_session(token_hash, user, ttl_secs).expect("no se pudo crear la sesión")
+    }
+    pub fn try_create_session(&self, token_hash: &str, user: i64, ttl_secs: i64) -> DbResult<()> {
         let c = self.conn();
-        c.execute("DELETE FROM sessions WHERE expires<?", [now()]).unwrap();
-        c.execute("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)", params![token_hash, user, now() + ttl_secs]).unwrap();
+        c.execute("DELETE FROM sessions WHERE expires<?", [now()])?;
+        c.execute("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)", params![token_hash, user, now() + ttl_secs])?;
+        Ok(())
     }
     pub fn session_user(&self, token_hash: &str) -> Option<User> {
         let c = self.conn();
@@ -523,21 +601,28 @@ impl Db {
         .unwrap()
     }
     pub fn delete_session(&self, token_hash: &str) {
-        self.conn().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash]).unwrap();
+        self.try_delete_session(token_hash).expect("no se pudo cerrar la sesión")
+    }
+    pub fn try_delete_session(&self, token_hash: &str) -> DbResult<()> {
+        self.conn().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash])?;
+        Ok(())
     }
     /// Cambia los límites de un usuario; cada campo `None` se deja como estaba (`Some(None)` quita la caducidad).
     pub fn set_user_limits(&self, id: i64, max_streams: Option<i64>, expires_at: Option<Option<i64>>, groups: Option<&[String]>) -> bool {
+        self.try_set_user_limits(id, max_streams, expires_at, groups).expect("no se pudieron guardar los límites")
+    }
+    pub fn try_set_user_limits(&self, id: i64, max_streams: Option<i64>, expires_at: Option<Option<i64>>, groups: Option<&[String]>) -> DbResult<bool> {
         let c = self.conn();
         if let Some(m) = max_streams {
-            c.execute("UPDATE users SET max_streams=? WHERE id=?", params![m.max(0), id]).unwrap();
+            c.execute("UPDATE users SET max_streams=? WHERE id=?", params![m.max(0), id])?;
         }
         if let Some(e) = expires_at {
-            c.execute("UPDATE users SET expires_at=? WHERE id=?", params![e, id]).unwrap();
+            c.execute("UPDATE users SET expires_at=? WHERE id=?", params![e, id])?;
         }
         if let Some(g) = groups {
-            c.execute("UPDATE users SET visible_groups=? WHERE id=?", params![groups_to_db(g), id]).unwrap();
+            c.execute("UPDATE users SET visible_groups=? WHERE id=?", params![groups_to_db(g), id])?;
         }
-        c.query_row("SELECT 1 FROM users WHERE id=?", [id], |_| Ok(())).optional().unwrap().is_some()
+        Ok(c.query_row("SELECT 1 FROM users WHERE id=?", [id], |_| Ok(())).optional()?.is_some())
     }
     /// Administradores sin caducar en `at`, sin contar al indicado: si es 0, ese es el último que puede entrar.
     pub fn active_admins_except(&self, id: i64, at: i64) -> i64 {
@@ -581,12 +666,18 @@ impl Db {
         self.epg_sources().into_iter().find(|s| s.id == id)
     }
     pub fn add_epg_source(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
+        self.try_add_epg_source(name, url, refresh_hours).expect("no se pudo guardar la guía")
+    }
+    pub fn try_add_epg_source(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> DbResult<i64> {
         let c = self.conn();
-        c.execute("INSERT INTO epg_sources(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
-        c.last_insert_rowid()
+        c.execute("INSERT INTO epg_sources(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours])?;
+        Ok(c.last_insert_rowid())
     }
     pub fn delete_epg_source(&self, id: i64) -> bool {
-        self.conn().execute("DELETE FROM epg_sources WHERE id=?", [id]).unwrap() > 0
+        self.try_delete_epg_source(id).expect("no se pudo borrar la guía")
+    }
+    pub fn try_delete_epg_source(&self, id: i64) -> DbResult<bool> {
+        Ok(self.conn().execute("DELETE FROM epg_sources WHERE id=?", [id])? > 0)
     }
     /// Sustituye la programación de una fuente; descarta lo que terminó hace más de un día.
     pub fn replace_programmes(&self, source: i64, progs: &[crate::epg::Prog]) -> usize {
@@ -595,31 +686,34 @@ impl Db {
 
     /// Como `replace_programmes`, guardando además los canales que declara la guía.
     pub fn replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> usize {
+        self.try_replace_epg(source, progs, channels).expect("no se pudo guardar la guía")
+    }
+    pub fn try_replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> DbResult<usize> {
         let mut c = self.conn();
-        let tx = c.transaction().unwrap();
-        tx.execute("DELETE FROM programmes WHERE source_id=?", [source]).unwrap();
-        tx.execute("DELETE FROM epg_channels WHERE source_id=?", [source]).unwrap();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM programmes WHERE source_id=?", [source])?;
+        tx.execute("DELETE FROM epg_channels WHERE source_id=?", [source])?;
         {
-            let mut st = tx.prepare("INSERT INTO epg_channels(source_id,id,name) VALUES(?,?,?)").unwrap();
+            let mut st = tx.prepare("INSERT INTO epg_channels(source_id,id,name) VALUES(?,?,?)")?;
             for c in channels {
-                st.execute(params![source, c.id, c.id]).unwrap();
+                st.execute(params![source, c.id, c.id])?;
                 for n in c.names.iter().filter(|n| !n.is_empty() && **n != c.id) {
-                    st.execute(params![source, c.id, n]).unwrap();
+                    st.execute(params![source, c.id, n])?;
                 }
             }
         }
         let keep_after = now() - 86400;
         let mut n = 0;
         {
-            let mut st = tx.prepare("INSERT INTO programmes(source_id,channel,start,stop,title,desc) VALUES(?,?,?,?,?,?)").unwrap();
+            let mut st = tx.prepare("INSERT INTO programmes(source_id,channel,start,stop,title,desc) VALUES(?,?,?,?,?,?)")?;
             for p in progs.iter().filter(|p| p.stop > keep_after) {
-                st.execute(params![source, p.channel, p.start, p.stop, p.title, p.desc]).unwrap();
+                st.execute(params![source, p.channel, p.start, p.stop, p.title, p.desc])?;
                 n += 1;
             }
         }
-        tx.execute("UPDATE epg_sources SET last_refresh=? WHERE id=?", params![now(), source]).unwrap();
-        tx.commit().unwrap();
-        n
+        tx.execute("UPDATE epg_sources SET last_refresh=? WHERE id=?", params![now(), source])?;
+        tx.commit()?;
+        Ok(n)
     }
     fn prog_row(r: &rusqlite::Row) -> rusqlite::Result<crate::epg::Prog> {
         Ok(crate::epg::Prog { channel: r.get(0)?, start: r.get(1)?, stop: r.get(2)?, title: r.get(3)?, desc: r.get(4)? })
@@ -691,9 +785,12 @@ const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,siz
 
 impl Db {
     pub fn add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> i64 {
+        self.try_add_recording(ch, title, start, stop).expect("no se pudo guardar la grabación")
+    }
+    pub fn try_add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> DbResult<i64> {
         let c = self.conn();
-        c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop,prog_start) VALUES(?,?,?,?,?,?)", params![ch.id, ch.name, title, start, stop, start]).unwrap();
-        c.last_insert_rowid()
+        c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop,prog_start) VALUES(?,?,?,?,?,?)", params![ch.id, ch.name, title, start, stop, start])?;
+        Ok(c.last_insert_rowid())
     }
     pub fn recordings(&self) -> Vec<Recording> {
         let c = self.conn();
@@ -705,7 +802,11 @@ impl Db {
         c.query_row(&format!("SELECT {RCOLS} FROM recordings WHERE id=?"), [id], rrow).optional().unwrap()
     }
     pub fn finish_recording(&self, id: i64, status: &str, file: Option<&str>, size: i64, error: Option<&str>) {
-        self.conn().execute("UPDATE recordings SET status=?,file=COALESCE(?,file),size=?,error=? WHERE id=?", params![status, file, size, error, id]).unwrap();
+        self.try_finish_recording(id, status, file, size, error).expect("no se pudo guardar la grabación")
+    }
+    pub fn try_finish_recording(&self, id: i64, status: &str, file: Option<&str>, size: i64, error: Option<&str>) -> DbResult<()> {
+        self.conn().execute("UPDATE recordings SET status=?,file=COALESCE(?,file),size=?,error=? WHERE id=?", params![status, file, size, error, id])?;
+        Ok(())
     }
     /// Pasa a «recording» solo si seguía programada (evita dobles arranques).
     pub fn claim_recording(&self, id: i64, file: &str) -> bool {
@@ -723,9 +824,12 @@ impl Db {
         }
     }
     pub fn delete_recording(&self, id: i64) -> Option<Recording> {
-        let r = self.recording(id)?;
-        self.conn().execute("DELETE FROM recordings WHERE id=?", [id]).unwrap();
-        Some(r)
+        self.try_delete_recording(id).expect("no se pudo borrar la grabación")
+    }
+    pub fn try_delete_recording(&self, id: i64) -> DbResult<Option<Recording>> {
+        let Some(r) = self.recording(id) else { return Ok(None) };
+        self.conn().execute("DELETE FROM recordings WHERE id=?", [id])?;
+        Ok(Some(r))
     }
 }
 
@@ -773,6 +877,9 @@ impl Db {
     /// Enlaza con la guía los canales sin `epg_id`: primero por coincidencia exacta con un id de la guía
     /// (tvg-id, tvg-name o nombre) y, si no, por nombre normalizado. No toca los ya enlazados a mano.
     pub fn automap(&self) -> AutoMap {
+        self.try_automap().expect("no se pudo enlazar con la guía")
+    }
+    pub fn try_automap(&self) -> DbResult<AutoMap> {
         let entries: Vec<(String, String)> = {
             let c = self.conn();
             let mut st = c.prepare("SELECT id,name FROM epg_channels ORDER BY source_id,rowid").unwrap();
@@ -836,13 +943,13 @@ impl Db {
         // Todos los enlaces en una sola transacción: una escritura a disco en vez de una por canal.
         if !links.is_empty() {
             let mut c = self.conn();
-            let tx = c.transaction().unwrap();
+            let tx = c.transaction()?;
             for (epg, ch) in &links {
-                tx.execute("UPDATE channels SET epg_id=? WHERE id=?", params![epg, ch]).unwrap();
+                tx.execute("UPDATE channels SET epg_id=? WHERE id=?", params![epg, ch])?;
             }
-            tx.commit().unwrap();
+            tx.commit()?;
         }
-        out
+        Ok(out)
     }
 }
 
@@ -912,32 +1019,46 @@ impl Db {
     }
 
     pub fn add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> Option<i64> {
-        self.channel(channel)?;
+        self.try_add_source(channel, url, key, label).expect("no se pudo guardar la fuente")
+    }
+    pub fn try_add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> DbResult<Option<i64>> {
+        if self.channel(channel).is_none() {
+            return Ok(None);
+        }
         let c = self.conn();
-        c.execute("INSERT INTO channel_sources(channel_id,url,key,label) VALUES(?,?,?,?)", params![channel, url, key.filter(|k| !k.is_empty()), label]).unwrap();
-        Some(c.last_insert_rowid())
+        c.execute("INSERT INTO channel_sources(channel_id,url,key,label) VALUES(?,?,?,?)", params![channel, url, key.filter(|k| !k.is_empty()), label])?;
+        Ok(Some(c.last_insert_rowid()))
     }
 
     pub fn delete_source(&self, id: i64) -> bool {
-        self.conn().execute("DELETE FROM channel_sources WHERE id=?", [id]).unwrap() > 0
+        self.try_delete_source(id).expect("no se pudo borrar la fuente")
+    }
+    pub fn try_delete_source(&self, id: i64) -> DbResult<bool> {
+        Ok(self.conn().execute("DELETE FROM channel_sources WHERE id=?", [id])? > 0)
     }
 
     /// Intercambia la fuente manual con la principal del canal.
     pub fn promote_source(&self, id: i64) -> bool {
+        self.try_promote_source(id).expect("no se pudo guardar la fuente")
+    }
+    pub fn try_promote_source(&self, id: i64) -> DbResult<bool> {
         let mut c = self.conn();
-        let tx = c.transaction().unwrap();
-        let row: Option<(i64, String, Option<String>)> = tx.query_row("SELECT channel_id,url,key FROM channel_sources WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().unwrap();
-        let Some((ch, url, key)) = row else { return false };
-        let (ou, ok): (String, Option<String>) = tx.query_row("SELECT url,key FROM channels WHERE id=?", [ch], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        tx.execute("UPDATE channels SET url=?,key=? WHERE id=?", params![url, key, ch]).unwrap();
-        tx.execute("UPDATE channel_sources SET url=?,key=? WHERE id=?", params![ou, ok, id]).unwrap();
-        tx.commit().unwrap();
-        true
+        let tx = c.transaction()?;
+        let row: Option<(i64, String, Option<String>)> = tx.query_row("SELECT channel_id,url,key FROM channel_sources WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let Some((ch, url, key)) = row else { return Ok(false) };
+        let (ou, ok): (String, Option<String>) = tx.query_row("SELECT url,key FROM channels WHERE id=?", [ch], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        tx.execute("UPDATE channels SET url=?,key=? WHERE id=?", params![url, key, ch])?;
+        tx.execute("UPDATE channel_sources SET url=?,key=? WHERE id=?", params![ou, ok, id])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Agrupa canales habilitados con el mismo nombre normalizado: el primero queda como principal
     /// y los demás pasan a ser fuentes alternativas (siguen existiendo, ocultos, para que los refrescos los mantengan).
     pub fn merge_duplicates(&self) -> MergeResult {
+        self.try_merge_duplicates().expect("no se pudieron fusionar los canales")
+    }
+    pub fn try_merge_duplicates(&self) -> DbResult<MergeResult> {
         let mut groups: std::collections::BTreeMap<String, Vec<Chan>> = Default::default();
         for ch in self.channels().into_iter().filter(|c| c.enabled) {
             let k = crate::epg::norm_name(&ch.name);
@@ -947,24 +1068,27 @@ impl Db {
         }
         let mut out = MergeResult { merged: 0, groups: Vec::new() };
         let mut c = self.conn();
-        let tx = c.transaction().unwrap();
+        let tx = c.transaction()?;
         for (_, mut g) in groups {
             if g.len() < 2 {
                 continue;
             }
             g.sort_by_key(|c| (c.position, c.id));
             for d in &g[1..] {
-                tx.execute("UPDATE channels SET merged_into=? WHERE id=?", params![g[0].id, d.id]).unwrap();
+                tx.execute("UPDATE channels SET merged_into=? WHERE id=?", params![g[0].id, d.id])?;
                 out.merged += 1;
             }
             out.groups.push(format!("{} ({} fuentes)", g[0].name, g.len()));
         }
-        tx.commit().unwrap();
-        out
+        tx.commit()?;
+        Ok(out)
     }
 
     pub fn unmerge(&self, channel: i64) -> usize {
-        self.conn().execute("UPDATE channels SET merged_into=NULL WHERE merged_into=?", [channel]).unwrap()
+        self.try_unmerge(channel).expect("no se pudo separar el canal")
+    }
+    pub fn try_unmerge(&self, channel: i64) -> DbResult<usize> {
+        Ok(self.conn().execute("UPDATE channels SET merged_into=NULL WHERE merged_into=?", [channel])?)
     }
 }
 
@@ -974,7 +1098,11 @@ impl Db {
         self.conn().query_row("SELECT value FROM settings WHERE key=?", [key], |r| r.get(0)).optional().unwrap()
     }
     pub fn set_setting(&self, key: &str, value: &str) {
-        self.conn().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).unwrap();
+        self.try_set_setting(key, value).expect("no se pudo guardar el ajuste")
+    }
+    pub fn try_set_setting(&self, key: &str, value: &str) -> DbResult<()> {
+        self.conn().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;
+        Ok(())
     }
     /// Redirigir al origen los canales sin ClearKey en vez de pasarlos por el proxy (desactivado por defecto).
     pub fn direct_play(&self) -> bool {
@@ -982,6 +1110,9 @@ impl Db {
     }
     pub fn set_direct_play(&self, on: bool) {
         self.set_setting("direct_play", if on { "1" } else { "0" });
+    }
+    pub fn try_set_direct_play(&self, on: bool) -> DbResult<()> {
+        self.try_set_setting("direct_play", if on { "1" } else { "0" })
     }
 }
 
@@ -1002,9 +1133,12 @@ impl Db {
     /// Activa o desactiva un grupo entero. La regla se recuerda: los canales nuevos de ese grupo
     /// que lleguen en futuras importaciones nacen con ese estado.
     pub fn set_group(&self, group: &str, enabled: bool) -> usize {
+        self.try_set_group(group, enabled).expect("no se pudo guardar el grupo")
+    }
+    pub fn try_set_group(&self, group: &str, enabled: bool) -> DbResult<usize> {
         let c = self.conn();
-        c.execute("INSERT INTO group_rules(grp,enabled) VALUES(?,?) ON CONFLICT(grp) DO UPDATE SET enabled=excluded.enabled", params![group, enabled as i64]).unwrap();
-        c.execute("UPDATE channels SET enabled=? WHERE grp=? AND merged_into IS NULL", params![enabled as i64, group]).unwrap()
+        c.execute("INSERT INTO group_rules(grp,enabled) VALUES(?,?) ON CONFLICT(grp) DO UPDATE SET enabled=excluded.enabled", params![group, enabled as i64])?;
+        Ok(c.execute("UPDATE channels SET enabled=? WHERE grp=? AND merged_into IS NULL", params![enabled as i64, group])?)
     }
 }
 
@@ -1559,5 +1693,34 @@ mod user_tests {
         assert_eq!(db.history_count(), 1);
         // volver a migrar una base ya migrada no falla ni duplica columnas
         migrate(&db.conn()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+
+    /// Un fallo de la base de datos en una escritura es un `Err` con mensaje, no un pánico.
+    #[test]
+    fn write_errors_are_results_not_panics() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let a = db.create_user("ana", "h", false, "tok-a").unwrap();
+        let b = db.create_user("bob", "h", false, "tok-b").unwrap();
+        // violación de UNIQUE: conflicto (409 en la API)
+        let e = db.try_set_api_token(b, "tok-a").unwrap_err();
+        assert!(e.conflict && !e.msg.is_empty(), "{e}");
+        assert!(db.try_set_api_token(a, "tok-nuevo").unwrap());
+        // canal inexistente: None, no error
+        assert!(db.try_add_source(999, "http://x", None, "").unwrap().is_none());
+        // tabla desaparecida (copia dañada): error de servidor, sin pánico en la variante `try_`
+        db.conn().execute("DROP TABLE settings", []).unwrap();
+        let e = db.try_set_setting("k", "v").unwrap_err();
+        assert!(!e.conflict && e.msg == "error de base de datos", "{e}");
+        assert!(db.try_set_direct_play(true).is_err());
+        // las variantes sin `try_` conservan su comportamiento (pánico), que la capa de axum convierte en 500
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| db.set_setting("k", "v")));
+        assert!(r.is_err());
+        // y la conexión sigue usable tras el pánico
+        assert_eq!(db.user_count(), 2);
     }
 }
