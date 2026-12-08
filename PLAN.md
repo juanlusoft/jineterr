@@ -38,7 +38,7 @@ Cada fase va en su rama, con tests, y solo se fusiona con la CI en verde.
 | H2 | **Límite de conexiones por cuenta**: máximo de streams simultáneos por lista; el failover elige una fuente de una cuenta con hueco | H1 | 2 | hecho |
 | H3 | **Xtream Codes**: salida (`player_api.php`, `get.php`, `xmltv.php`, `/live/u/p/id.ts`, catch-up `/timeshift/…`) para TiviMate y similares; entrada (cuenta de un proveedor Xtream). Solo TV en directo y apagado por defecto; VOD y series, después | H1 | 3 | hecho (sin probar con un cliente real) |
 | H4 | **Perfiles de stream**: copia directa, transcodificación o comando propio por canal; User-Agent por cuenta (perfiles fijos: copia, audio a AAC, transcodificación; sin comando propio por seguridad) | H1 | 2 | hecho |
-| H5 | **Más DASH**: `$Number$` y plantillas sin `SegmentTimeline` (tanda 1); esquema `cbcs` y varias claves (tanda 3) | — | 1 y 3 | `$Number$` hecho (v1.2.0); `cbcs` pendiente |
+| H5 | **Más DASH**: `$Number$` y plantillas sin `SegmentTimeline` (tanda 1); esquema `cbcs` y varias claves (tanda 3) | — | 1 y 3 | `$Number$` hecho (v1.2.0); `cbcs` (y `cbc1`) y varias claves por KID (`tenc`, `default_KID` del MPD, grupos `seig` del fragmento) hechos, probados solo con fragmentos sintéticos y vectores NIST; `cens` y `seig` del init, a ffmpeg |
 | H6 | **Usuarios**: límite de streams por usuario, grupos visibles por usuario, caducidad de cuentas | H1 | 2 | hecho |
 | H7 | **Gestión de canales a escala**: reglas al importar (por grupo o nombre), edición en bloque, rangos de numeración, logos | — | 2 | hecho |
 | H8 | **DVR**: reglas por título o serie, márgenes antes y después, retención automática | H1 | 2 | hecho |

@@ -701,7 +701,7 @@ async function srcModal(id){
   modal(`<h3>Fuentes de ${esc(c.name)}</h3><div class="sub3">Se prueban por orden; una que falla se aparta 90 s. Las que llevan clave ClearKey se descifran; las demás se reenvían tal cual.</div>
   ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?'Principal':esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':'sin clave (directo)'}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">Hacer principal</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">Separar fusionados</button>`:''}</div></div>`).join('')}
   <h3 style="margin-top:16px;font-size:15px">Añadir una fuente</h3>
-  <label class="f">URL del MPD</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">Clave KID:KEY</label><input class="in" id="s-k"></div><div><label class="f">Etiqueta</label><input class="in" id="s-l"></div></div>
+  <label class="f">URL del MPD</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">Clave KID:KEY</label><input class="in" id="s-k" placeholder="varias: KID:KEY,KID:KEY" title="Una o varias claves ClearKey (p. ej. una para el vídeo y otra para el audio), separadas por comas; también vale el JSON de inputstream.adaptive"></div><div><label class="f">Etiqueta</label><input class="in" id="s-l"></div></div>
   <div class="mf"><button class="btn pri" data-act="sadd" data-ch="${id}">${ic('plus')}Añadir</button></div>`,true);
 }
 </script>
