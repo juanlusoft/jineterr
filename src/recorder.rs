@@ -18,6 +18,37 @@ pub fn remove_in(dir: &std::path::Path, file: &str) -> bool {
     p.starts_with(&base) && p != base && p.is_file() && std::fs::remove_file(&p).is_ok()
 }
 
+/// Pasa una grabación terminada de MPEG-TS a Matroska sin recodificar. Devuelve el nombre del `.mkv` y su tamaño;
+/// si ffmpeg no puede (pistas que MKV no admite, archivo dañado), el `.ts` se queda como estaba.
+async fn to_mkv(dir: &std::path::Path, file: &str) -> Result<(String, i64), String> {
+    let stem = file.strip_suffix(".ts").ok_or("no es un .ts")?;
+    let (src, out) = (dir.join(file), format!("{stem}.mkv"));
+    let tmp = dir.join(format!("{stem}.mkv.part"));
+    // Primero con subtítulos; si alguno no cabe en MKV (teletexto), solo vídeo y audio.
+    for maps in [&["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"][..], &["-map", "0:v?", "-map", "0:a?"][..]] {
+        let st = tokio::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-i"])
+            .arg(&src)
+            .args(maps)
+            .args(["-c", "copy", "-f", "matroska"])
+            .arg(&tmp)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .map_err(|e| format!("no se pudo lanzar ffmpeg: {e}"))?;
+        let size = std::fs::metadata(&tmp).map(|m| m.len() as i64).unwrap_or(0);
+        if st.success() && size > 0 {
+            std::fs::rename(&tmp, dir.join(&out)).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&src);
+            return Ok((out, size));
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Err("ffmpeg no pudo pasarla a MKV".into())
+}
+
 fn slug(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     t.chars().take(40).collect()
@@ -95,7 +126,15 @@ impl Recorder {
                     Ok(()) => ("failed", Some("no se recibieron datos".to_string())),
                     Err(e) => ("failed", Some(e)),
                 };
-                if let Err(e) = db.try_finish_recording(r.id, status, None, size, error.as_deref()) {
+                // Se graba en MPEG-TS (aguanta cortes y apagados) y, ya terminada, se pasa a MKV si así está ajustado.
+                let (mut size, mut new_file) = (size, None);
+                if status != "failed" && db.rec_format() == "mkv" && !me.shutting.load(Ordering::SeqCst) {
+                    match to_mkv(&me.dir, &file).await {
+                        Ok((f, s)) => (size, new_file) = (s, Some(f)),
+                        Err(e) => eprintln!("[grabaciones] la grabación {} se queda en .ts: {e}", r.id),
+                    }
+                }
+                if let Err(e) = db.try_finish_recording(r.id, status, new_file.as_deref(), size, error.as_deref()) {
                     eprintln!("[grabaciones] no se pudo guardar el final de la grabación {}: {e}", r.id);
                 }
                 let ev = if status == "failed" { "recording.failed" } else { "recording.done" };

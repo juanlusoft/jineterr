@@ -1102,7 +1102,7 @@ fn rec_path(a: &App, u: &User, id: i64) -> Result<PathBuf, ApiErr> {
 async fn rec_file(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>, req: Request) -> Response {
     use tower::ServiceExt;
     match rec_path(&a, &u, id) {
-        Ok(p) => match tower_http::services::ServeFile::new_with_mime(p, &"video/mp2t".parse().unwrap()).oneshot(req).await {
+        Ok(p) => match tower_http::services::ServeFile::new_with_mime(&p, &(if p.extension().is_some_and(|e| e == "mkv") { "video/x-matroska" } else { "video/mp2t" }).parse().unwrap()).oneshot(req).await {
             Ok(r) => r.into_response(),
             Err(never) => match never {},
         },

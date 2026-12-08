@@ -112,9 +112,15 @@ async fn renumber(State(a): State<App>, Extension(u): Extension<User>, Json(b): 
 
 // ---- H8: DVR ----
 
-async fn get_dvr(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<DvrSettings>, ApiErr> {
+/// Ajustes del DVR más el formato de las grabaciones (`format`: `mkv` o `ts`).
+fn dvr_json(a: &App) -> Json<serde_json::Value> {
+    let s = a.db.dvr_settings();
+    Json(serde_json::json!({ "pad_before": s.pad_before, "pad_after": s.pad_after, "retention_days": s.retention_days, "format": a.db.rec_format() }))
+}
+
+async fn get_dvr(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    Ok(Json(a.db.dvr_settings()))
+    Ok(dvr_json(&a))
 }
 
 /// Cada campo es opcional: solo se cambian los que llegan.
@@ -123,14 +129,19 @@ struct DvrBody {
     pad_before: Option<i64>,
     pad_after: Option<i64>,
     retention_days: Option<i64>,
+    format: Option<String>,
 }
 
-async fn put_dvr(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<DvrBody>) -> Result<Json<DvrSettings>, ApiErr> {
+async fn put_dvr(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<DvrBody>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
     let cur = a.db.dvr_settings();
     let s = DvrSettings { pad_before: b.pad_before.unwrap_or(cur.pad_before), pad_after: b.pad_after.unwrap_or(cur.pad_after), retention_days: b.retention_days.unwrap_or(cur.retention_days) };
+    s.checked().map_err(bad)?;
+    if let Some(f) = &b.format {
+        a.db.set_rec_format(f).map_err(bad)?;
+    }
     a.db.set_dvr_settings(&s).map_err(bad)?;
-    Ok(Json(a.db.dvr_settings()))
+    Ok(dvr_json(&a))
 }
 
 async fn list_rec_rules(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<Vec<RecRule>>, ApiErr> {

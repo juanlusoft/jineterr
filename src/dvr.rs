@@ -129,6 +129,23 @@ impl Db {
         DvrSettings { pad_before: get("rec_pad_before", MAX_PAD), pad_after: get("rec_pad_after", MAX_PAD), retention_days: get("rec_retention_days", MAX_RETENTION_DAYS) }
     }
 
+    /// Formato en que quedan las grabaciones terminadas: `mkv` (por defecto) o `ts`.
+    pub fn rec_format(&self) -> &'static str {
+        match self.get_setting("rec_format").as_deref() {
+            Some("ts") => "ts",
+            _ => "mkv",
+        }
+    }
+    pub fn set_rec_format(&self, f: &str) -> Result<(), String> {
+        match f {
+            "mkv" | "ts" => {
+                self.set_setting("rec_format", f);
+                Ok(())
+            }
+            _ => Err("el formato de grabación es «mkv» o «ts»".into()),
+        }
+    }
+
     pub fn set_dvr_settings(&self, s: &DvrSettings) -> Result<(), String> {
         s.checked()?;
         self.set_setting("rec_pad_before", &s.pad_before.to_string());
@@ -364,6 +381,10 @@ mod tests {
             assert!(db.set_dvr_settings(&bad).is_err());
         }
         assert_eq!(db.dvr_settings().pad_after, 15, "un valor inválido no cambia nada");
+        assert_eq!(db.rec_format(), "mkv", "por defecto, MKV");
+        db.set_rec_format("ts").unwrap();
+        assert_eq!(db.rec_format(), "ts");
+        assert!(db.set_rec_format("avi").is_err() && db.rec_format() == "ts");
     }
 
     #[test]

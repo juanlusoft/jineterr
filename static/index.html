@@ -774,6 +774,8 @@ es:{
 "dvr.after.sub":"Minutos (0–60) que se sigue grabando tras la hora de la guía.",
 "dvr.ret":"Borrar las terminadas tras",
 "dvr.ret.sub":"Días desde que acabaron (0 = nunca). Se borran el archivo y la fila.",
+"dvr.fmt":"Formato de las grabaciones",
+"dvr.fmt.sub":"Se graba en MPEG-TS y, al terminar, se pasa a MKV sin recodificar. Las que fallan se quedan en .ts.",
 "rm.edit":"Editar regla",
 "rm.newrec":"Nueva regla de grabación",
 "rm.sub":"Se busca en la guía de las próximas 48 h.",
@@ -1231,6 +1233,8 @@ en:{
 "dvr.after.sub":"Minutes (0–60) to keep recording after the guide time.",
 "dvr.ret":"Delete finished ones after",
 "dvr.ret.sub":"Days since they finished (0 = never). Both the file and the entry are deleted.",
+"dvr.fmt":"Recording format",
+"dvr.fmt.sub":"Recordings are captured as MPEG-TS and remuxed to MKV, without re-encoding, when they finish. Failed ones stay as .ts.",
 "rm.edit":"Edit rule",
 "rm.newrec":"New recording rule",
 "rm.sub":"The guide for the next 48 h is searched.",
@@ -1687,6 +1691,7 @@ async function renderDvr(){
   ${row(t('dvr.before'),t('dvr.before.sub'),`<input class="in" id="d-b" type="number" min="0" max="60" value="${st.pad_before}" style="width:100px">`)}
   ${row(t('dvr.after'),t('dvr.after.sub'),`<input class="in" id="d-a" type="number" min="0" max="60" value="${st.pad_after}" style="width:100px">`)}
   ${row(t('dvr.ret'),t('dvr.ret.sub'),`<input class="in" id="d-r" type="number" min="0" max="3650" value="${st.retention_days}" style="width:100px">`)}
+  ${row(t('dvr.fmt'),t('dvr.fmt.sub'),`<select class="in" id="d-f" style="width:auto">${[['mkv','MKV (Matroska)'],['ts','MPEG-TS (.ts)']].map(([v,l])=>`<option value="${v}"${st.format===v?' selected':''}>${l}</option>`).join('')}</select>`)}
   <div class="mf" style="justify-content:flex-start"><button class="btn pri" data-act="dvrsave">${t('btn.save')}</button></div></div>`;
 }
 function ruleModal(r){
@@ -1758,7 +1763,7 @@ rulesave:safe(async(d)=>{const v=id=>$(id).value.trim(),num=id=>v(id)===''?null:
   const b={name:v('#q-n'),channel_id:v('#q-c')?+v('#q-c'):null,mode:$('#q-m').value,title:v('#q-t'),only_new:$('#q-o').checked,enabled:$('#q-e').checked,keep_last:parseInt($('#q-k').value)||0,pad_before:num('#q-pb'),pad_after:num('#q-pa')};
   const r=d.id?await jpost(`/api/rec-rules/${d.id}`,b,'PUT'):await jpost('/api/rec-rules',b);
   mclose();toast(tx('rule.saved')+(r?.created?' · '+tx('rule.created',{n:r.created}):''),'ok');await loadRecs();render()}),
-dvrsave:safe(async()=>{await jpost('/api/dvr/settings',{pad_before:parseInt($('#d-b').value)||0,pad_after:parseInt($('#d-a').value)||0,retention_days:parseInt($('#d-r').value)||0});toast(tx('toast.saved'),'ok')}),
+dvrsave:safe(async()=>{await jpost('/api/dvr/settings',{pad_before:parseInt($('#d-b').value)||0,pad_after:parseInt($('#d-a').value)||0,retention_days:parseInt($('#d-r').value)||0,format:$('#d-f').value});toast(tx('toast.saved'),'ok')}),
 edit:(d)=>editModal(+d.id),
 esave:safe(async(d)=>{const n=parseInt($('#e-u').value),c=chById(+d.id),lg=$('#e-l').value.trim();await jpost(`/api/channels/${d.id}`,{name:$('#e-n').value,group:$('#e-g').value,number:Number.isFinite(n)?n:0,epg_id:$('#e-e').value,profile:$('#e-pf').value,enabled:$('#e-on').classList.contains('on'),...(lg!==(c?.logo||'')?{logo:lg}:{})},'PATCH');mclose();await Promise.all([loadChannels(),loadGroups(),loadNow()]);toast(tx('toast.saved'),'ok');render()}),
 move:safe(async(d)=>{const ids=S.chs.map(c=>c.id),i=ids.indexOf(+d.id),j=i+(+d.d);if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];await jpost('/api/channels/reorder',ids);await loadChannels();render();toast(tx('edit.moved'),'ok')}),

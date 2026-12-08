@@ -22,7 +22,7 @@ La interfaz está en español y en inglés (se elige sola según el navegador, y
   se activa en el panel («Plex / HDHomeRun») porque funciona **sin login**, como un sintonizador real. Los streams usan un token propio
   que solo vale para ver canales, no para la API.
 - **Salidas**: `/playlist.m3u` (filtro `?group=A,B`), `/xmltv.xml`, y emulación **HDHomeRun** (`/hdhr/<token>`) para Plex/Jellyfin/Emby.
-- **Grabaciones**: programadas desde la guía o «grabar ahora»; usan el proxy compartido; descarga con Range y reproducción en navegador.
+- **Grabaciones**: programadas desde la guía o «grabar ahora»; usan el proxy compartido; se guardan en MKV (o en TS, a elegir en los ajustes); descarga con Range y reproducción en navegador.
 - **Catch-up** (si tu lista trae `catchup-source`): ver programas ya emitidos desde la guía (▶ Ver), con saltos de ±1/±10 min
   y deslizador; lo sirve el operador, no se guarda nada en tu equipo.
 - **Grupos**: activar/desactivar grupos enteros; la regla se recuerda para los canales que lleguen en futuras importaciones.

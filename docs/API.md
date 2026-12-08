@@ -638,7 +638,7 @@ Igual que `/catchup/{id}`, en MP4 fragmentado para el navegador. Mismos parámet
 
 ## Grabaciones y DVR
 
-Las grabaciones se programan con un intervalo de inicio y fin (máximo 12 horas) y guardan MPEG-TS en la subcarpeta `recordings/` del directorio de datos, con el nombre `{id}-{canal}.ts`. Se hacen sobre la sesión compartida del hub: no abren otra conexión al origen y, si el directo se corta, vuelven a engancharse (tras 4 intentos seguidos sin datos pasan a `failed`). Aparecen como espectador en `viewers` de [`/api/sessions`](#get-apisessions) pero no en `watchers`. El estado es uno de `scheduled`, `recording`, `done`, `failed`, `missed` (su hora pasó sin empezar) o `stopped` (parada a mano).
+Las grabaciones se programan con un intervalo de inicio y fin (máximo 12 horas) y se guardan en la subcarpeta `recordings/` del directorio de datos. Se captura MPEG-TS en `{id}-{canal}.ts` y, al terminar bien, se pasa a Matroska sin recodificar (`{id}-{canal}.mkv`; `GET /recordings/{id}/file` lo sirve como `video/x-matroska`). Con el formato `ts`, o si ffmpeg no puede convertirla, o si la grabación falla, se queda el `.ts`. Se hacen sobre la sesión compartida del hub: no abren otra conexión al origen y, si el directo se corta, vuelven a engancharse (tras 4 intentos seguidos sin datos pasan a `failed`). Aparecen como espectador en `viewers` de [`/api/sessions`](#get-apisessions) pero no en `watchers`. El estado es uno de `scheduled`, `recording`, `done`, `failed`, `missed` (su hora pasó sin empezar) o `stopped` (parada a mano).
 
 ### GET /api/recordings
 
@@ -698,8 +698,8 @@ Acceso: administrador.
 
 | Método | Ruta | Significado |
 |---|---|---|
-| GET | `/api/dvr/settings` | `{ "pad_before": 2, "pad_after": 5, "retention_days": 30 }`: márgenes en minutos (0–60) y días de retención (0–3650; 0 = para siempre). |
-| POST | `/api/dvr/settings` | Cambia solo los campos enviados y devuelve el resultado. `400` `los márgenes van de 0 a 60 minutos` o `la retención va de 0 a 3650 días (0 = para siempre)`. |
+| GET | `/api/dvr/settings` | `{ "pad_before": 2, "pad_after": 5, "retention_days": 30, "format": "mkv" }`: márgenes en minutos (0–60), días de retención (0–3650; 0 = para siempre) y formato de las grabaciones terminadas (`mkv`, por defecto, o `ts`). |
+| POST | `/api/dvr/settings` | Cambia solo los campos enviados y devuelve el resultado. `400` `los márgenes van de 0 a 60 minutos` o `la retención va de 0 a 3650 días (0 = para siempre)` o `el formato de grabación es «mkv» o «ts»`. |
 
 ### Reglas de grabación
 
