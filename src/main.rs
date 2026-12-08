@@ -64,6 +64,17 @@ where
 type ApiErr = (StatusCode, String);
 
 /// Un error de base de datos como respuesta: 409 si una restricción se violó (duplicado…), 500 en cualquier otro caso.
+/// Las URL que da el administrador se piden con reqwest: sin esquema http(s) fallarían con un error críptico.
+fn http_url(u: &str) -> Result<(), ApiErr> {
+    let u = u.trim();
+    let rest = u.strip_prefix("http://").or_else(|| u.strip_prefix("https://"));
+    if rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/')) && u.len() <= 4096 {
+        Ok(())
+    } else {
+        Err((StatusCode::BAD_REQUEST, "la URL debe empezar por http:// o https://".into()))
+    }
+}
+
 fn dbe(e: jineterr::db::DbErr) -> ApiErr {
     (if e.conflict { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR }, e.msg)
 }
@@ -177,7 +188,7 @@ async fn setup(State(a): State<App>, h: HeaderMap, Json(c): Json<Cred>) -> Resul
         return Err((StatusCode::CONFLICT, "ya hay usuarios configurados".into()));
     }
     check_new(&c.username, &c.password)?;
-    let id = a.db.create_user(&c.username, &auth::hash_password(&c.password), true, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let id = a.db.create_user(&c.username, &auth::hash_password(&c.password), true, &auth::random_token()).map_err(dbe)?;
     session_response(&a, &a.db.user_by_id(id).unwrap(), &h)
 }
 
@@ -318,7 +329,7 @@ async fn add_user(State(a): State<App>, Extension(u): Extension<User>, Json(b): 
     admin(&u)?;
     check_new(&b.username, &b.password)?;
     let (max, groups) = check_limits(b.max_streams, b.groups)?;
-    let id = a.db.create_user(&b.username, &auth::hash_password(&b.password), b.admin, &auth::random_token()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let id = a.db.create_user(&b.username, &auth::hash_password(&b.password), b.admin, &auth::random_token()).map_err(dbe)?;
     a.db.try_set_user_limits(id, max, b.expires_at.map(Some), groups.as_deref()).map_err(dbe)?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
@@ -433,7 +444,10 @@ async fn add_epg_source(State(a): State<App>, Extension(u): Extension<User>, Jso
     admin(&u)?;
     let raw = match (&b.text, &b.url) {
         (Some(t), _) => t.clone().into_bytes(),
-        (None, Some(u)) => fetch_epg(u).await?,
+        (None, Some(u)) => {
+            http_url(u)?;
+            fetch_epg(u).await?
+        }
         _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
     };
     let id = a.db.try_add_epg_source(&b.name, b.url.as_deref(), b.refresh_hours).map_err(dbe)?;
@@ -597,7 +611,10 @@ async fn add_account(State(a): State<App>, Extension(u): Extension<User>, Json(b
     let ua = jineterr::db::check_account_opts(Some(b.max_streams), b.user_agent.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let text = match (&b.text, &b.url) {
         (Some(t), _) => t.clone(),
-        (None, Some(u)) => fetch_text(u, ua.as_deref()).await?,
+        (None, Some(u)) => {
+            http_url(u)?;
+            fetch_text(u, ua.as_deref()).await?
+        }
         _ => return Err((StatusCode::BAD_REQUEST, "indica url o text".into())),
     };
     if parse_m3u(&text).is_empty() {

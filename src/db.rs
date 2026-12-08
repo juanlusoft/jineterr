@@ -536,10 +536,13 @@ impl Db {
     pub fn user_count(&self) -> i64 {
         self.conn().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap()
     }
-    pub fn create_user(&self, name: &str, hash: &str, admin: bool, api_token: &str) -> Result<i64, String> {
+    /// Solo un nombre repetido es «el usuario ya existe»; un disco lleno o una base dañada son fallos del servidor.
+    pub fn create_user(&self, name: &str, hash: &str, admin: bool, api_token: &str) -> DbResult<i64> {
         let c = self.conn();
-        c.execute("INSERT INTO users(username,hash,admin,api_token) VALUES(?,?,?,?)", params![name, hash, admin as i64, api_token])
-            .map_err(|_| "el usuario ya existe".to_string())?;
+        c.execute("INSERT INTO users(username,hash,admin,api_token) VALUES(?,?,?,?)", params![name, hash, admin as i64, api_token]).map_err(|e| {
+            let e = DbErr::from(e);
+            if e.conflict { DbErr { conflict: true, msg: "el usuario ya existe".into() } } else { e }
+        })?;
         Ok(c.last_insert_rowid())
     }
     fn user_where(&self, cond: &str, v: impl rusqlite::ToSql) -> Option<User> {
@@ -1705,6 +1708,8 @@ mod error_tests {
     fn write_errors_are_results_not_panics() {
         let db = Db::open(Path::new(":memory:")).unwrap();
         let a = db.create_user("ana", "h", false, "tok-a").unwrap();
+        let dup = db.create_user("ana", "h2", false, "tok-z").unwrap_err();
+        assert!(dup.conflict && dup.msg == "el usuario ya existe");
         let b = db.create_user("bob", "h", false, "tok-b").unwrap();
         // violación de UNIQUE: conflicto (409 en la API)
         let e = db.try_set_api_token(b, "tok-a").unwrap_err();
