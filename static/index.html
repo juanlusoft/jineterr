@@ -423,7 +423,7 @@ function rowHtml(c){
   const n=S.nn[c.id],nw=n?.now,nx=n?.next,playing=S.play?.kind==='live'&&S.play.id==c.id,t=now();
   const pct=nw?Math.max(0,Math.min(100,(t-nw.start)/Math.max(1,nw.stop-nw.start)*100)):0,v=S.live[c.id];
   return `<div class="ch${playing?' playing':''}${c.enabled?'':' dis'}">${logo(c)}
-  <div style="min-width:0"><div class="nm">${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup&&c.has_key?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
+  <div style="min-width:0"><div class="nm">${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?'<span class="tg c">catch-up</span>':''}${c.extra_sources?`<span class="tg v" title="fuentes alternativas">×${c.extra_sources+1}</span>`:''}${c.enabled?'':'<span class="tg g">desactivado</span>'}</div>
   ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">Luego: ${esc(nx.title)} · ${fmtT(nx.start)}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):'Sin guía'}</b></div>`}</div>
   <div class="acts">${v?`<span class="eye" title="espectadores">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">EN DIRECTO</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">Parar</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">Ver</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="Más opciones">${ic('more')}</button></div></div>`;
 }
@@ -565,7 +565,8 @@ async limites(){
   await loadCfg();const c=S.cfg;
   return `<div class="card"><h3>${ic('gauge')}Límites</h3><p class="d">Protege el equipo si hay muchos canales abiertos a la vez. Cuenta un stream por canal y formato en uso (los espectadores del mismo canal comparten uno) más cada catch-up, grabación o timeshift en navegador. Los que ya están viendo no se cortan; las grabaciones programadas también cuentan.</p>
   ${row('Máximo de streams simultáneos','0 = sin límite',`<input class="in" id="lim" type="number" min="0" max="1000" value="${c.max_streams}" style="width:100px"><button class="btn pri" data-act="limsave">Guardar</button>`)}
-  ${row('En uso ahora','',`<b>${c.active_streams}</b>`)}</div>`},
+  ${row('En uso ahora','',`<b>${c.active_streams}</b>`)}
+  ${row('Redirigir al origen los canales sin ClearKey','El reproductor va directo a la URL del proveedor. Se pierde la conexión compartida, el failover entre fuentes, el límite de streams y el timeshift.',`<div class="sw ${c.direct_play?'on':''}" data-act="dpset" data-on="${c.direct_play?0:1}"></div>`)}</div>`},
 async version(){
   const f=S.updForce;S.updForce=0;
   const v=await jget('/api/update'+(f?'?force=true':''));
@@ -588,10 +589,10 @@ async copias(){
 function menuBtn(act,icn,txt,id,extra=''){return `<button class="btn" style="justify-content:flex-start;width:100%;margin-bottom:8px" data-act="${act}" data-id="${id}" ${extra}>${ic(icn)}${txt}</button>`}
 function chMenu(id){
   const c=chById(id);if(!c)return;
-  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${esc(c.group||'')}${c.has_key?' · ClearKey':''}${c.has_catchup&&c.has_key?' · catch-up':''}</div>
+  modal(`<h3>${esc(c.name)}</h3><div class="sub3">${esc(c.group||'')}${c.has_key?' · ClearKey':''}${c.has_catchup?' · catch-up':''}</div>
   ${menuBtn('mplay','play','Ver en directo',id)}${menuBtn('chguide','cal','Guía de este canal',id)}
   ${S.me.admin?menuBtn('mrec','rec','Grabar ahora…',id):''}
-  ${S.me.timeshift_minutes&&c.has_key?menuBtn('tsh','clock','Ver con retraso (timeshift)…',id):''}
+  ${S.me.timeshift_minutes?menuBtn('tsh','clock','Ver con retraso (timeshift)…',id):''}
   ${S.me.admin?menuBtn('srcs','fork',`Fuentes del canal${c.extra_sources?` (${c.extra_sources+1})`:''}`,id)+menuBtn('edit','edit','Editar canal',id):''}`);
 }
 async function chGuide(id){
@@ -600,7 +601,7 @@ async function chGuide(id){
   ${l.length?l.map(p=>`<div class="item" style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`).join(''):'<div class="empty">Sin datos de guía para este canal. Asigna un ID de guía en Editar canal.</div>'}`,true);
 }
 function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
-  const days=c.catchup_days||7,cu=c.has_catchup&&c.has_key&&p.start<t-60&&p.start>t-days*86400;
+  const days=c.catchup_days||7,cu=c.has_catchup&&p.start<t-60&&p.start>t-days*86400;
   const at=`data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title)}"`;
   if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?'Ver':'Ver desde el principio'}</button>`);
   if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?'Directo':'Ver en directo'}</button>`);
@@ -621,8 +622,8 @@ function editModal(id){
 }
 async function srcModal(id){
   const c=chById(id),l=await jget(`/api/channels/${id}/sources`);
-  modal(`<h3>Fuentes de ${esc(c.name)}</h3><div class="sub3">Se prueban por orden; una que falla se aparta 90 s. Solo cuentan las que llevan clave ClearKey.</div>
-  ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?'Principal':esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':'sin clave (solo redirige)'}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">Hacer principal</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">Separar fusionados</button>`:''}</div></div>`).join('')}
+  modal(`<h3>Fuentes de ${esc(c.name)}</h3><div class="sub3">Se prueban por orden; una que falla se aparta 90 s. Las que llevan clave ClearKey se descifran; las demás se reenvían tal cual.</div>
+  ${l.map((s,i)=>`<div class="item"><div class="l"><b>${i+1}. ${s.kind==='primary'?'Principal':esc(s.label)}</b><small>${esc(s.host)} · ${s.has_key?'ClearKey':'sin clave (directo)'}</small></div><div class="acts">${s.kind==='manual'?`<button class="btn sm" data-act="spro" data-id="${s.id}" data-ch="${id}">Hacer principal</button><button class="btn sm bad" data-act="sdel" data-id="${s.id}" data-ch="${id}">${ic('trash')}</button>`:''}${s.kind==='merged'&&i===1?`<button class="btn sm" data-act="sunm" data-ch="${id}">Separar fusionados</button>`:''}</div></div>`).join('')}
   <h3 style="margin-top:16px;font-size:15px">Añadir una fuente</h3>
   <label class="f">URL del MPD</label><input class="in" id="s-u" placeholder="http://…"><div class="two"><div><label class="f">Clave KID:KEY</label><input class="in" id="s-k"></div><div><label class="f">Etiqueta</label><input class="in" id="s-l"></div></div>
   <div class="mf"><button class="btn pri" data-act="sadd" data-ch="${id}">${ic('plus')}Añadir</button></div>`,true);
@@ -687,6 +688,7 @@ userdel:safe(async(d)=>{if(await ask(`¿Borrar al usuario «${d.n}»?`,{ok:'Borr
 userpw:(d)=>modal(`<h3>Contraseña de ${esc(d.n)}</h3><label class="f">Nueva contraseña (mín. 6)</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">Guardar</button></div>`),
 userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast('Contraseña cambiada','ok')}),
 limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast('Guardado','ok');renderAjustes();renderStatus()}),
+dpset:safe(async(d)=>{await jpost('/api/settings',{direct_play:d.on==='1'});await loadCfg();toast('Guardado','ok');renderAjustes()}),
 updcheck:()=>{S.updForce=1;renderAjustes()},
 updo:safe(async(d)=>{
   if(!await ask(`¿Actualizar a la versión ${d.v}?`,{sub:'El servidor se reiniciará y los streams en curso se cortarán unos segundos.',ok:'Actualizar'}))return;

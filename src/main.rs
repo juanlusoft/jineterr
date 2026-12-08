@@ -838,7 +838,9 @@ async fn play(State(a): State<App>, Path(id): Path<i64>, fmt: stream::Format) ->
         return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
     };
     let srcs = a.db.proxy_sources(ch.id);
-    if srcs.is_empty() {
+    // Todo pasa por el proxy salvo que se pida lo contrario: entonces los canales sin ClearKey redirigen al origen
+    // (sin conexión compartida, failover, límite de streams ni timeshift).
+    if srcs.iter().all(|s| s.key.is_none()) && a.db.direct_play() {
         return Redirect::temporary(&ch.url).into_response();
     }
     match a.hub.subscribe(ch.id, &srcs, fmt).await {
@@ -963,9 +965,6 @@ async fn timeshift_stream(a: &App, id: i64, back: Option<i64>) -> Result<impl fu
     }
     let ch = a.db.channel(id).filter(|c| c.enabled).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
     let srcs = a.db.proxy_sources(ch.id);
-    if srcs.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "el timeshift solo funciona con canales ClearKey (los demás no pasan por el proxy)".into()));
-    }
     a.hub.subscribe_back(ch.id, &srcs, stream::Format::Ts, Some(back.unwrap_or(0).clamp(0, a.hub.timeshift_window()))).await.map_err(|e| (if e.starts_with("límite") { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY }, e))
 }
 
@@ -1148,8 +1147,8 @@ async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
     let Some(ch) = a.db.channel(id).filter(|c| c.enabled) else {
         return (StatusCode::NOT_FOUND, "canal no encontrado").into_response();
     };
-    let (Some(tpl), Some(key)) = (ch.catchup_source.clone(), ch.key.clone()) else {
-        return (StatusCode::BAD_REQUEST, "este canal no tiene catch-up con ClearKey").into_response();
+    let Some(tpl) = ch.catchup_source.clone() else {
+        return (StatusCode::BAD_REQUEST, "este canal no tiene catch-up").into_response();
     };
     let start = q.start + q.offset.unwrap_or(0).max(0);
     let (start, end) = match jineterr::catchup::check_range(start, q.end, now(), ch.catchup_days) {
@@ -1161,7 +1160,7 @@ async fn catchup(a: &App, id: i64, q: CatchQ, fmt: stream::Format) -> Response {
         Ok(g) => g,
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
     };
-    match stream::start(&url, &key, Stdio::piped(), fmt).await {
+    match stream::start(&url, ch.key.as_deref(), Stdio::piped(), fmt).await {
         Ok(mut run) => {
             let out = run.child.stdout.take().unwrap();
             let body = Body::from_stream(KeepRun { inner: tokio_util::io::ReaderStream::new(out), _run: run, _g: Some(guard) });
@@ -1261,22 +1260,29 @@ async fn set_group(State(a): State<App>, Extension(u): Extension<User>, Json(b):
 
 async fn get_settings(State(a): State<App>, Extension(u): Extension<User>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    Ok(Json(serde_json::json!({ "max_streams": a.hub.max(), "active_streams": a.hub.active().await })))
+    Ok(Json(serde_json::json!({ "max_streams": a.hub.max(), "direct_play": a.db.direct_play(), "active_streams": a.hub.active().await })))
 }
 
+/// Cada campo es opcional: la interfaz guarda uno u otro por separado.
 #[derive(Deserialize)]
 struct SettingsBody {
-    max_streams: usize,
+    max_streams: Option<usize>,
+    direct_play: Option<bool>,
 }
 
 async fn put_settings(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<SettingsBody>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&u)?;
-    if b.max_streams > 1000 {
+    if b.max_streams.is_some_and(|m| m > 1000) {
         return Err((StatusCode::BAD_REQUEST, "máximo 1000 (0 = sin límite)".into()));
     }
-    a.db.set_setting("max_streams", &b.max_streams.to_string());
-    a.hub.set_max(b.max_streams);
-    Ok(Json(serde_json::json!({ "max_streams": b.max_streams, "active_streams": a.hub.active().await })))
+    if let Some(m) = b.max_streams {
+        a.db.set_setting("max_streams", &m.to_string());
+        a.hub.set_max(m);
+    }
+    if let Some(d) = b.direct_play {
+        a.db.set_direct_play(d);
+    }
+    Ok(Json(serde_json::json!({ "max_streams": a.hub.max(), "direct_play": a.db.direct_play(), "active_streams": a.hub.active().await })))
 }
 
 // ---- Actualización ----
@@ -1364,7 +1370,7 @@ async fn main() {
         let Some(url) = args.get(1) else { return eprintln!("uso: jineterr ts <url[#clearkey=KID:KEY]> [--key KID:KEY]") };
         let (clean, key) = split_key(url, arg(&args, "--key").as_deref());
         let Some(key) = key else { return eprintln!("[clearkey] no hay clave") };
-        match stream::start(&clean, &key, Stdio::inherit(), stream::Format::Ts).await {
+        match stream::start(&clean, Some(&key), Stdio::inherit(), stream::Format::Ts).await {
             Ok(mut run) => {
                 use tokio::signal::unix::{SignalKind, signal};
                 let mut term = signal(SignalKind::terminate()).unwrap();

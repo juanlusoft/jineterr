@@ -176,21 +176,23 @@ async fn feed(src: Source, video: bool, fifo: String, stop: CancellationToken, n
 }
 
 /// Mantiene vivos los alimentadores; al soltarlo se cancelan y se borran los FIFO.
+/// En la ruta directa (sin clave) no hay alimentadores ni FIFO: solo el proceso de ffmpeg.
 pub struct Running {
     pub child: Child,
     pub stats: Arc<Stats>,
-    _guard: DropGuard,
-    dir: std::path::PathBuf,
+    _guard: Option<DropGuard>,
+    dir: Option<std::path::PathBuf>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
+        let Some(dir) = self.dir.clone() else { return };
         // Si ffmpeg ya no lee, los alimentadores pueden estar bloqueados escribiendo en el FIFO
         // (esa escritura no se puede cancelar). Se vacían los FIFO unos segundos para liberarlos.
         use std::os::unix::fs::OpenOptionsExt;
-        let open = |n: &str| std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(self.dir.join(n)).ok();
+        let open = |n: &str| std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(dir.join(n)).ok();
         let fifos: Vec<std::fs::File> = ["v", "a"].iter().filter_map(|n| open(n)).collect();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(&dir);
         std::thread::spawn(move || {
             use std::io::Read;
             let mut fifos = fifos;
@@ -213,7 +215,63 @@ pub enum Format {
     Mp4,
 }
 
-pub async fn start(url: &str, key: &str, stdout: Stdio, fmt: Format) -> Result<Running, String> {
+/// Con clave: DASH + ClearKey (FIFO y alimentadores). Sin clave: ffmpeg lee la URL directamente y remuxa.
+pub async fn start(url: &str, key: Option<&str>, stdout: Stdio, fmt: Format) -> Result<Running, String> {
+    match key {
+        Some(k) => start_clearkey(url, k, stdout, fmt).await,
+        None => start_plain(url, stdout, fmt),
+    }
+}
+
+/// Protocolos que ffmpeg puede abrir en la ruta directa: una lista hostil no puede hacerle leer archivos locales.
+const PLAIN_WHITELIST: &str = "http,https,tcp,tls,crypto,rtsp,rtp,udp,httpproxy";
+
+/// Esquema de la URL (en minúsculas) si la ruta directa lo admite.
+pub fn plain_scheme(url: &str) -> Result<String, String> {
+    let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
+    match scheme.as_str() {
+        "http" | "https" | "rtsp" | "rtp" | "udp" => Ok(scheme),
+        _ => Err(format!("esquema de URL no admitido: «{}»", if scheme.is_empty() { "ninguno" } else { scheme.as_str() })),
+    }
+}
+
+/// Argumentos de ffmpeg para la ruta directa. La URL va como argumento suelto tras `-i` (nunca por un shell).
+pub fn plain_args(url: &str, fmt: Format) -> Result<Vec<String>, String> {
+    let scheme = plain_scheme(url)?;
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", PLAIN_WHITELIST].iter().map(|s| s.to_string()).collect();
+    // Estas opciones solo existen en el protocolo http: con rtsp/udp ffmpeg se negaría a abrir la entrada.
+    if scheme == "http" || scheme == "https" {
+        a.extend(["-user_agent", UA, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"].iter().map(|s| s.to_string()));
+    }
+    a.push("-i".into());
+    a.push(url.to_string());
+    a.extend(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1"].iter().map(|s| s.to_string()));
+    a.extend(
+        match fmt {
+            Format::Ts => ["-f", "mpegts"].as_slice(),
+            Format::Mp4 => ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof"].as_slice(),
+        }
+        .iter()
+        .map(|s| s.to_string()),
+    );
+    a.push("pipe:1".into());
+    Ok(a)
+}
+
+fn start_plain(url: &str, stdout: Stdio, fmt: Format) -> Result<Running, String> {
+    let args = plain_args(url, fmt)?;
+    let child = Command::new("ffmpeg")
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("no se pudo lanzar ffmpeg: {e}"))?;
+    Ok(Running { child, stats: Default::default(), _guard: None, dir: None })
+}
+
+async fn start_clearkey(url: &str, key: &str, stdout: Stdio, fmt: Format) -> Result<Running, String> {
     let http = client();
     let streams = Source::fetch(&http, url).await?;
     let stats: Arc<Stats> = Default::default();
@@ -256,7 +314,7 @@ pub async fn start(url: &str, key: &str, stdout: Stdio, fmt: Format) -> Result<R
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("no se pudo lanzar ffmpeg: {e}"))?;
-    Ok(Running { child, stats, _guard: token.drop_guard(), dir })
+    Ok(Running { child, stats, _guard: Some(token.drop_guard()), dir: Some(dir) })
 }
 
 /// Prepara el descifrado propio de las dos pistas. `None` si no se puede (esquema distinto de `cenc`, clave
@@ -289,4 +347,32 @@ async fn native_setup(src: &Source, key: &str) -> (Option<Native>, Option<Native
 fn rand_id() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn plain_scheme_allowlist() {
+        for u in ["http://a/b.ts", "HTTPS://a/b.m3u8", "rtsp://cam/1", "rtp://239.0.0.1:5000", "udp://@239.0.0.1:1234"] {
+            assert!(plain_scheme(u).is_ok(), "{u}");
+        }
+        for u in ["file:///etc/passwd", "/etc/passwd", "concat:a|b", "subfile,,start,0,end,0,,:/etc/passwd", "ftp://x/y", "data:text/plain,hola", ""] {
+            assert!(plain_scheme(u).is_err(), "{u}");
+        }
+    }
+    #[test]
+    fn plain_args_by_protocol() {
+        let a = plain_args("http://h/x.ts", Format::Ts).unwrap();
+        let i = a.iter().position(|x| x == "-i").unwrap();
+        assert_eq!(a[i + 1], "http://h/x.ts");
+        assert!(a.iter().position(|x| x == "-reconnect").unwrap() < i, "opción de entrada");
+        assert!(a.iter().position(|x| x == "-protocol_whitelist").unwrap() < i);
+        assert!(a.contains(&UA.to_string()));
+        assert_eq!(&a[a.len() - 3..], ["-f", "mpegts", "pipe:1"]);
+        let r = plain_args("rtsp://cam/1", Format::Mp4).unwrap();
+        assert!(!r.iter().any(|x| x.starts_with("-reconnect") || x == "-user_agent"), "solo para http");
+        assert!(r.iter().any(|x| x == "frag_keyframe+empty_moov+default_base_moof"));
+        assert!(plain_args("file:///etc/passwd", Format::Ts).is_err());
+    }
 }

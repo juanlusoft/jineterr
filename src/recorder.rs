@@ -1,7 +1,7 @@
 //! Grabaciones programadas: guardan MPEG-TS en disco usando el proxy compartido.
 use crate::{db::{Db, Recording, now}, hub::Hub, stream::Format};
 use futures_util::StreamExt;
-use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
@@ -72,69 +72,51 @@ async fn record(r: &Recording, db: &Db, hub: &Arc<Hub>, path: &std::path::Path, 
     let end = tokio::time::sleep(remaining);
     tokio::pin!(end);
     let srcs = db.proxy_sources(ch.id);
-    match (!srcs.is_empty()).then_some(()) {
-        Some(()) => {
-            // Con ClearKey se reutiliza la sesión compartida: no abre otra conexión al origen.
-            // Si el directo se corta antes de la hora (origen parado, sesión recreada), se vuelve a
-            // enganchar y se sigue en el mismo archivo; tras 4 intentos seguidos sin datos, se da por fallida.
-            let mut f: Option<tokio::fs::File> = None;
-            let mut fails = 0u32;
-            let mut last_err = String::from("el origen dejó de emitir antes de terminar");
-            'rec: loop {
-                match hub.subscribe(ch.id, &srcs, Format::Ts).await {
-                    Ok(s) => {
-                        let mut stream = Box::pin(s);
-                        if f.is_none() {
-                            f = Some(tokio::fs::File::create(path).await.map_err(|e| e.to_string())?);
-                        }
-                        let out = f.as_mut().unwrap();
-                        loop {
-                            tokio::select! {
-                                _ = cancel.cancelled() => break 'rec,
-                                _ = &mut end => break 'rec,
-                                next = stream.next() => match next {
-                                    Some(Ok(b)) => {
-                                        fails = 0;
-                                        out.write_all(&b).await.map_err(|e| e.to_string())?;
-                                    }
-                                    _ => break,
-                                }
+    // Se reutiliza la sesión compartida (con o sin ClearKey): no abre otra conexión al origen.
+    // Si el directo se corta antes de la hora (origen parado, sesión recreada), se vuelve a
+    // enganchar y se sigue en el mismo archivo; tras 4 intentos seguidos sin datos, se da por fallida.
+    let mut f: Option<tokio::fs::File> = None;
+    let mut fails = 0u32;
+    let mut last_err = String::from("el origen dejó de emitir antes de terminar");
+    'rec: loop {
+        match hub.subscribe(ch.id, &srcs, Format::Ts).await {
+            Ok(s) => {
+                let mut stream = Box::pin(s);
+                if f.is_none() {
+                    f = Some(tokio::fs::File::create(path).await.map_err(|e| e.to_string())?);
+                }
+                let out = f.as_mut().unwrap();
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => break 'rec,
+                        _ = &mut end => break 'rec,
+                        next = stream.next() => match next {
+                            Some(Ok(b)) => {
+                                fails = 0;
+                                out.write_all(&b).await.map_err(|e| e.to_string())?;
                             }
+                            _ => break,
                         }
                     }
-                    Err(e) => last_err = e,
-                }
-                fails += 1;
-                if fails >= 4 {
-                    if let Some(out) = f.as_mut() {
-                        let _ = out.flush().await;
-                    }
-                    return Err(last_err);
-                }
-                tokio::select! {
-                    _ = cancel.cancelled() => break 'rec,
-                    _ = &mut end => break 'rec,
-                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
                 }
             }
-            match f.as_mut() {
-                Some(out) => out.flush().await.map_err(|e| e.to_string()),
-                None => Ok(()),
-            }
+            Err(e) => last_err = e,
         }
-        None => {
-            let mut child = tokio::process::Command::new("ffmpeg")
-                .args(["-hide_banner", "-loglevel", "error", "-y", "-i", &ch.url, "-c", "copy", "-t", &remaining.as_secs().to_string(), "-f", "mpegts"])
-                .arg(path)
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|e| format!("no se pudo lanzar ffmpeg: {e}"))?;
-            tokio::select! {
-                _ = cancel.cancelled() => { let _ = child.kill().await; }
-                _ = child.wait() => {}
+        fails += 1;
+        if fails >= 4 {
+            if let Some(out) = f.as_mut() {
+                let _ = out.flush().await;
             }
-            Ok(())
+            return Err(last_err);
         }
+        tokio::select! {
+            _ = cancel.cancelled() => break 'rec,
+            _ = &mut end => break 'rec,
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
+    }
+    match f.as_mut() {
+        Some(out) => out.flush().await.map_err(|e| e.to_string()),
+        None => Ok(()),
     }
 }

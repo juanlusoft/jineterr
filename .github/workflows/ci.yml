@@ -15,7 +15,9 @@ jobs:
       - name: Rust estable
         run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
+      - name: ffmpeg (para la prueba de integración de la ruta directa)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked -- --show-output
       - name: Compilación de release
         run: cargo build --release --locked

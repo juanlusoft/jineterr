@@ -23,14 +23,18 @@ const GRACE: Duration = Duration::from_secs(8);
 /// Cuánto se aparta una fuente tras fallar.
 const PENALTY_SECS: i64 = 90;
 
-/// Fuente reproducible: URL del MPD y clave ClearKey.
-#[derive(Clone, Debug)]
+/// Fuente reproducible: URL (MPD si lleva clave ClearKey; si no, cualquier stream que ffmpeg lea) y cuenta M3U
+/// de la que viene (`None` en las manuales).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Src {
     pub url: String,
-    pub key: String,
+    pub key: Option<String>,
+    pub account: Option<i64>,
 }
 /// Sin datos durante este tiempo la sesión se da por muerta y se recrea en la siguiente petición.
 const STALL: Duration = Duration::from_secs(30);
+/// Margen para el primer dato de una fuente directa antes de darla por caída y probar la siguiente.
+const FIRST_DATA: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 struct Msg {
@@ -103,6 +107,8 @@ pub struct Session {
     ts: Option<Mutex<TsBuf>>,
     /// URL de la fuente en uso (para penalizarla si falla).
     src: String,
+    /// ¿La fuente en uso lleva ClearKey (DASH descifrado) o va directa (ffmpeg `-c copy`)?
+    clearkey: bool,
     stats: Arc<stream::Stats>,
 }
 
@@ -142,6 +148,8 @@ pub struct SessionInfo {
     pub decrypt_errors: u64,
     /// true = Jineterr descifra (ffmpeg recibe vídeo en claro y no acumula memoria).
     pub native_cenc: bool,
+    /// Ruta de la sesión: «clearkey» (DASH descifrado) o «directo» (ffmpeg lee la URL y remuxa).
+    pub kind: &'static str,
 }
 
 /// Parte `buf` en cajas MP4 completas; devuelve (caja, es_moof).
@@ -191,9 +199,42 @@ fn publish(sess: &Session, data: Vec<u8>, ty: Option<[u8; 4]>) {
     let _ = sess.tx.send(Msg { data: Bytes::from(data), frag_start });
 }
 
-async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: stream::Running) {
+/// Publica lo completo que haya en `buf` (paquetes TS o cajas MP4) y deja el resto.
+fn emit(sess: &Session, buf: &mut Vec<u8>) {
+    match sess.fmt {
+        Format::Ts => {
+            let d = take_ts(buf);
+            if !d.is_empty() {
+                publish(sess, d, None);
+            }
+        }
+        Format::Mp4 => {
+            for (b, ty) in split_boxes(buf) {
+                publish(sess, b, Some(ty));
+            }
+        }
+    }
+}
+
+/// Espera el primer dato de una fuente directa: ffmpeg arranca aunque la URL no responda, y sin esto el
+/// failover no podría pasar a la siguiente fuente al abrir el canal.
+async fn first_bytes(run: &mut stream::Running) -> Result<Vec<u8>, String> {
+    let out = run.child.stdout.as_mut().ok_or("ffmpeg sin salida")?;
+    let mut buf = vec![0u8; 64 * 1024];
+    match tokio::time::timeout(FIRST_DATA, out.read(&mut buf)).await {
+        Ok(Ok(n)) if n > 0 => {
+            buf.truncate(n);
+            Ok(buf)
+        }
+        Ok(_) => Err("el origen no envió datos".into()),
+        Err(_) => Err(format!("el origen no envió datos en {} s", FIRST_DATA.as_secs())),
+    }
+}
+
+async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: stream::Running, first: Vec<u8>) {
     let mut out = run.child.stdout.take().unwrap();
-    let mut buf = Vec::new();
+    let mut buf = first;
+    emit(&sess, &mut buf);
     let mut chunk = vec![0u8; 64 * 1024];
     let mut last_data = std::time::Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
@@ -207,13 +248,7 @@ async fn pump(hub: Arc<Hub>, key: (i64, Format), sess: Arc<Session>, mut run: st
                 Ok(n) => {
                     last_data = std::time::Instant::now();
                     buf.extend_from_slice(&chunk[..n]);
-                    match sess.fmt {
-                        Format::Ts => {
-                            let d = take_ts(&mut buf);
-                            if !d.is_empty() { publish(&sess, d, None); }
-                        }
-                        Format::Mp4 => for (b, ty) in split_boxes(&mut buf) { publish(&sess, b, Some(ty)); },
-                    }
+                    emit(&sess, &mut buf);
                 }
             }
         }
@@ -295,6 +330,7 @@ impl Hub {
                 slow_fetches: s.stats.slow_fetches.load(Ordering::Relaxed),
                 decrypt_errors: s.stats.decrypt_errors.load(Ordering::Relaxed),
                 native_cenc: s.stats.native_cenc.load(Ordering::Relaxed),
+                kind: if s.clearkey { "clearkey" } else { "directo" },
             })
             .collect();
         v.sort_by_key(|i| (i.channel, i.format));
@@ -391,7 +427,7 @@ impl Hub {
         if let Some(e) = limit(self.sessions.lock().await.len()) {
             return Err(e);
         }
-        let (run, used) = self.start_first(channel, sources, fmt).await?;
+        let (run, used, clearkey, first) = self.start_first(channel, sources, fmt).await?;
         let mut map = self.sessions.lock().await;
         // Mientras se arrancaba pudieron abrirse otros canales: se vuelve a comprobar el límite.
         if let Some(e) = limit(map.len()) {
@@ -412,27 +448,34 @@ impl Hub {
                 Mutex::new(TsBuf { dir, window: self.ts_window, segs: VecDeque::new(), file: None, n: 0 })
             }),
             src: used,
+            clearkey,
             stats: run.stats.clone(),
         });
         map.insert(k, s.clone());
         drop(map);
         // El primer espectador se suscribe antes de que empiece a leerse ffmpeg.
         let st = Self::join(&s, back);
-        tokio::spawn(pump(self.clone(), k, s.clone(), run));
+        tokio::spawn(pump(self.clone(), k, s.clone(), run, first));
         Ok(st)
     }
 
     /// Prueba las fuentes por orden (las penalizadas, al final) y arranca la primera que responde.
-    async fn start_first(&self, channel: i64, sources: &[Src], fmt: Format) -> Result<(stream::Running, String), String> {
+    /// Devuelve también los primeros bytes ya leídos de una fuente directa (vacío con ClearKey).
+    async fn start_first(&self, channel: i64, sources: &[Src], fmt: Format) -> Result<(stream::Running, String, bool, Vec<u8>), String> {
         let now = crate::db::now();
         let (ok, bad): (Vec<&Src>, Vec<&Src>) = {
             let b = self.bad.lock().unwrap();
             sources.iter().partition(|s| b.get(&(channel, s.url.clone())).is_none_or(|until| *until <= now))
         };
-        let mut last = String::from("el canal no tiene fuentes con ClearKey");
+        let mut last = String::from("el canal no tiene fuentes");
         for s in ok.into_iter().chain(bad) {
-            match stream::start(&s.url, &s.key, Stdio::piped(), fmt).await {
-                Ok(run) => return Ok((run, s.url.clone())),
+            let res = match stream::start(&s.url, s.key.as_deref(), Stdio::piped(), fmt).await {
+                Ok(mut run) if s.key.is_none() => first_bytes(&mut run).await.map(|b| (run, b)),
+                Ok(run) => Ok((run, Vec::new())),
+                Err(e) => Err(e),
+            };
+            match res {
+                Ok((run, first)) => return Ok((run, s.url.clone(), s.key.is_some(), first)),
                 Err(e) => {
                     eprintln!("[hub] canal {channel}: la fuente falla ({e}); se prueba la siguiente");
                     self.penalize(channel, &s.url);
