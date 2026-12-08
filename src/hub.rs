@@ -117,6 +117,9 @@ pub struct Hub {
     /// Máximo de streams simultáneos (0 = sin límite) y los que no pasan por una sesión compartida.
     max_streams: AtomicUsize,
     extra: Arc<AtomicUsize>,
+    /// Un cerrojo por (canal, formato) mientras se arranca su sesión: quien llega a la vez espera a esa
+    /// sesión en lugar de lanzar otra, y los demás canales no se quedan bloqueados.
+    starting: Mutex<HashMap<(i64, Format), Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(serde::Serialize, Debug)]
@@ -301,7 +304,7 @@ impl Hub {
     /// Se une a la sesión del canal (creándola si hace falta) y devuelve el flujo de bytes.
     pub fn new(timeshift_minutes: i64, dir: PathBuf) -> Hub {
         let _ = std::fs::remove_dir_all(&dir);
-        Hub { sessions: Default::default(), ts_window: timeshift_minutes.max(0) * 60, ts_dir: dir, bad: Default::default(), max_streams: AtomicUsize::new(0), extra: Default::default() }
+        Hub { sessions: Default::default(), ts_window: timeshift_minutes.max(0) * 60, ts_dir: dir, bad: Default::default(), max_streams: AtomicUsize::new(0), extra: Default::default(), starting: Default::default() }
     }
 
     pub fn set_max(&self, n: usize) {
@@ -357,41 +360,66 @@ impl Hub {
         back: Option<i64>,
     ) -> Result<impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static + use<>, String> {
         let k = (channel, fmt);
-        let mut map = self.sessions.lock().await;
-        let sess = match map.get(&k).filter(|s| !s.cancel.is_cancelled()) {
-            Some(s) => s.clone(),
-            None => {
-                let max = self.max();
-                if max > 0 && map.len() + self.extra.load(Ordering::Relaxed) >= max {
-                    return Err(format!("límite de {max} streams simultáneos alcanzado"));
-                }
-                let (run, used) = self.start_first(channel, sources, fmt).await?;
-                let (tx, _) = broadcast::channel(256);
-                let s = Arc::new(Session {
-                    tx,
-                    init: Mutex::new(Init::default()),
-                    viewers: AtomicUsize::new(0),
-                    bytes: AtomicU64::new(0),
-                    started: crate::db::now(),
-                    cancel: CancellationToken::new(),
-                    fmt,
-                    ts: (self.ts_window > 0 && fmt == Format::Ts).then(|| {
-                        let dir = self.ts_dir.join(format!("{channel}-{}", crate::db::now()));
-                        let _ = std::fs::create_dir_all(&dir);
-                        Mutex::new(TsBuf { dir, window: self.ts_window, segs: VecDeque::new(), file: None, n: 0 })
-                    }),
-                    src: used,
-                    stats: run.stats.clone(),
-                });
-                map.insert(k, s.clone());
-                // El primer espectador se suscribe antes de que empiece a leerse ffmpeg.
-                let st = Self::join(&s, back);
-                tokio::spawn(pump(self.clone(), k, s.clone(), run));
-                return Ok(Self::into_stream(st));
-            }
+        if let Some(s) = self.live(&k).await {
+            return Ok(Self::into_stream(Self::join(&s, back)));
+        }
+        let gate = self.starting.lock().unwrap().entry(k).or_default().clone();
+        let res = {
+            let _starting = gate.lock().await;
+            self.open_session(k, sources, back).await
         };
-        let st = Self::join(&sess, back);
-        Ok(Self::into_stream(st))
+        self.starting.lock().unwrap().remove(&k);
+        res.map(Self::into_stream)
+    }
+
+    /// Sesión en marcha del canal y formato, si la hay.
+    async fn live(&self, k: &(i64, Format)) -> Option<Arc<Session>> {
+        self.sessions.lock().await.get(k).filter(|s| !s.cancel.is_cancelled()).cloned()
+    }
+
+    /// Arranca la sesión (o se une a la que otro acaba de arrancar). El cerrojo global de sesiones solo se
+    /// toma para consultar e insertar, nunca mientras se descarga el MPD: una fuente lenta no frena al resto.
+    async fn open_session(self: &Arc<Self>, k: (i64, Format), sources: &[Src], back: Option<i64>) -> Result<St, String> {
+        if let Some(s) = self.live(&k).await {
+            return Ok(Self::join(&s, back));
+        }
+        let (channel, fmt) = k;
+        let limit = |n: usize| {
+            let max = self.max();
+            (max > 0 && n + self.extra.load(Ordering::Relaxed) >= max).then(|| format!("límite de {max} streams simultáneos alcanzado"))
+        };
+        if let Some(e) = limit(self.sessions.lock().await.len()) {
+            return Err(e);
+        }
+        let (run, used) = self.start_first(channel, sources, fmt).await?;
+        let mut map = self.sessions.lock().await;
+        // Mientras se arrancaba pudieron abrirse otros canales: se vuelve a comprobar el límite.
+        if let Some(e) = limit(map.len()) {
+            return Err(e);
+        }
+        let (tx, _) = broadcast::channel(256);
+        let s = Arc::new(Session {
+            tx,
+            init: Mutex::new(Init::default()),
+            viewers: AtomicUsize::new(0),
+            bytes: AtomicU64::new(0),
+            started: crate::db::now(),
+            cancel: CancellationToken::new(),
+            fmt,
+            ts: (self.ts_window > 0 && fmt == Format::Ts).then(|| {
+                let dir = self.ts_dir.join(format!("{channel}-{}", crate::db::now()));
+                let _ = std::fs::create_dir_all(&dir);
+                Mutex::new(TsBuf { dir, window: self.ts_window, segs: VecDeque::new(), file: None, n: 0 })
+            }),
+            src: used,
+            stats: run.stats.clone(),
+        });
+        map.insert(k, s.clone());
+        drop(map);
+        // El primer espectador se suscribe antes de que empiece a leerse ffmpeg.
+        let st = Self::join(&s, back);
+        tokio::spawn(pump(self.clone(), k, s.clone(), run));
+        Ok(st)
     }
 
     /// Prueba las fuentes por orden (las penalizadas, al final) y arranca la primera que responde.

@@ -89,12 +89,11 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-impl Db {
-    pub fn open(path: &Path) -> rusqlite::Result<Db> {
-        let c = if path.as_os_str() == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
-        c.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-             CREATE TABLE IF NOT EXISTS accounts(
+/// Crea las tablas que falten y añade las columnas incorporadas después. Se ejecuta al abrir y tras
+/// restaurar una copia: una copia antigua puede no tener tablas o columnas que las consultas actuales usan.
+fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS accounts(
                id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT,
                refresh_hours INTEGER NOT NULL DEFAULT 0, last_refresh INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS channels(
@@ -133,17 +132,32 @@ impl Db {
              CREATE TABLE IF NOT EXISTS sessions(
                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                expires INTEGER NOT NULL);",
-        )?;
-        let _ = c.execute("ALTER TABLE channels ADD COLUMN epg_id TEXT", []);
-        let _ = c.execute("ALTER TABLE channels ADD COLUMN tvg_name TEXT NOT NULL DEFAULT ''", []);
-        let _ = c.execute("ALTER TABLE channels ADD COLUMN merged_into INTEGER", []);
-        let _ = c.execute("ALTER TABLE channels ADD COLUMN catchup_source TEXT", []);
-        let _ = c.execute("ALTER TABLE channels ADD COLUMN catchup_days INTEGER", []);
+    )?;
+    for (col, ty) in [("epg_id", "TEXT"), ("tvg_name", "TEXT NOT NULL DEFAULT ''"), ("merged_into", "INTEGER"), ("catchup_source", "TEXT"), ("catchup_days", "INTEGER")] {
+        let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name=?", [col], |r| r.get::<_, i64>(0))? > 0;
+        if !has {
+            c.execute(&format!("ALTER TABLE channels ADD COLUMN {col} {ty}"), [])?;
+        }
+    }
+    Ok(())
+}
+
+impl Db {
+    /// Conexión bajo cerrojo. Si una operación anterior entró en pánico con el cerrojo tomado, se sigue
+    /// usando la conexión (su transacción ya se deshizo al desenrollar) en vez de dejar el servidor inservible.
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn open(path: &Path) -> rusqlite::Result<Db> {
+        let c = if path.as_os_str() == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        migrate(&c)?;
         Ok(Db(Mutex::new(c)))
     }
 
     pub fn accounts(&self) -> Vec<Account> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c
             .prepare("SELECT a.id,a.name,a.url,a.refresh_hours,a.last_refresh,(SELECT COUNT(*) FROM channels WHERE account_id=a.id) FROM accounts a ORDER BY a.id")
             .unwrap();
@@ -160,21 +174,21 @@ impl Db {
     }
 
     pub fn add_account(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO accounts(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
         c.last_insert_rowid()
     }
 
     pub fn delete_account(&self, id: i64) -> bool {
-        self.0.lock().unwrap().execute("DELETE FROM accounts WHERE id=?", [id]).unwrap() > 0
+        self.conn().execute("DELETE FROM accounts WHERE id=?", [id]).unwrap() > 0
     }
 
     /// Sincroniza los canales de una cuenta con la lista parseada, respetando las ediciones.
     pub fn sync_account(&self, account: i64, parsed: &[Channel]) -> SyncResult {
-        let mut c = self.0.lock().unwrap();
+        let mut c = self.conn();
         let tx = c.transaction().unwrap();
         let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels", [], |r| r.get(0)).unwrap();
-        let mut seen: Vec<i64> = Vec::new();
+        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
         let (mut added, mut updated) = (0, 0);
         for p in parsed {
             let found: Option<i64> = tx
@@ -190,7 +204,7 @@ impl Db {
                     params![p.key, p.tvg_id, p.tvg_name, p.catchup, p.catchup_days, p.name, p.group, p.logo, id],
                 )
                 .unwrap();
-                seen.push(id);
+                seen.insert(id);
                 updated += 1;
             } else {
                 tx.execute(
@@ -198,7 +212,7 @@ impl Db {
                     params![account, p.name, p.name, p.group, p.logo, p.tvg_id, p.tvg_name, p.url, p.key, next, p.number, p.catchup, p.catchup_days, p.group],
                 )
                 .unwrap();
-                seen.push(tx.last_insert_rowid());
+                seen.insert(tx.last_insert_rowid());
                 next += 1;
                 added += 1;
             }
@@ -220,18 +234,18 @@ impl Db {
     }
 
     pub fn channels(&self) -> Vec<Chan> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {COLS} FROM channels WHERE merged_into IS NULL ORDER BY position,id")).unwrap();
         st.query_map([], row).unwrap().flatten().collect()
     }
 
     pub fn channel(&self, id: i64) -> Option<Chan> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.query_row(&format!("SELECT {COLS} FROM channels WHERE id=?"), [id], row).optional().unwrap()
     }
 
     pub fn update_channel(&self, id: i64, p: &Patch) -> bool {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut n = 0;
         if let Some(v) = &p.name {
             n += c.execute("UPDATE channels SET name=?,edited_name=1 WHERE id=?", params![v, id]).unwrap();
@@ -257,7 +271,7 @@ impl Db {
 
     /// Reordena: los ids indicados pasan a ocupar las primeras posiciones, en ese orden.
     pub fn reorder(&self, ids: &[i64]) {
-        let mut c = self.0.lock().unwrap();
+        let mut c = self.conn();
         let tx = c.transaction().unwrap();
         for (i, id) in ids.iter().enumerate() {
             tx.execute("UPDATE channels SET position=? WHERE id=?", params![i as i64, id]).unwrap();
@@ -287,16 +301,16 @@ const UCOLS: &str = "id,username,hash,admin,api_token";
 
 impl Db {
     pub fn user_count(&self) -> i64 {
-        self.0.lock().unwrap().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap()
+        self.conn().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap()
     }
     pub fn create_user(&self, name: &str, hash: &str, admin: bool, api_token: &str) -> Result<i64, String> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO users(username,hash,admin,api_token) VALUES(?,?,?,?)", params![name, hash, admin as i64, api_token])
             .map_err(|_| "el usuario ya existe".to_string())?;
         Ok(c.last_insert_rowid())
     }
     fn user_where(&self, cond: &str, v: impl rusqlite::ToSql) -> Option<User> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.query_row(&format!("SELECT {UCOLS} FROM users WHERE {cond}"), [v], urow).optional().unwrap()
     }
     pub fn user_by_name(&self, n: &str) -> Option<User> {
@@ -309,29 +323,29 @@ impl Db {
         self.user_where("api_token=?", t.to_string())
     }
     pub fn users(&self) -> Vec<User> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {UCOLS} FROM users ORDER BY id")).unwrap();
         st.query_map([], urow).unwrap().flatten().collect()
     }
     pub fn delete_user(&self, id: i64) -> bool {
-        self.0.lock().unwrap().execute("DELETE FROM users WHERE id=?", [id]).unwrap() > 0
+        self.conn().execute("DELETE FROM users WHERE id=?", [id]).unwrap() > 0
     }
     pub fn set_password(&self, id: i64, hash: &str) -> bool {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let n = c.execute("UPDATE users SET hash=? WHERE id=?", params![hash, id]).unwrap();
         c.execute("DELETE FROM sessions WHERE user_id=?", [id]).unwrap();
         n > 0
     }
     pub fn set_api_token(&self, id: i64, t: &str) -> bool {
-        self.0.lock().unwrap().execute("UPDATE users SET api_token=? WHERE id=?", params![t, id]).unwrap() > 0
+        self.conn().execute("UPDATE users SET api_token=? WHERE id=?", params![t, id]).unwrap() > 0
     }
     pub fn create_session(&self, token_hash: &str, user: i64, ttl_secs: i64) {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("DELETE FROM sessions WHERE expires<?", [now()]).unwrap();
         c.execute("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)", params![token_hash, user, now() + ttl_secs]).unwrap();
     }
     pub fn session_user(&self, token_hash: &str) -> Option<User> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.query_row(
             &format!("SELECT u.id,u.username,u.hash,u.admin,u.api_token FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?"),
             params![token_hash, now()],
@@ -341,7 +355,7 @@ impl Db {
         .unwrap()
     }
     pub fn delete_session(&self, token_hash: &str) {
-        self.0.lock().unwrap().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash]).unwrap();
+        self.conn().execute("DELETE FROM sessions WHERE token_hash=?", [token_hash]).unwrap();
     }
 }
 
@@ -364,7 +378,7 @@ pub struct NowNext {
 
 impl Db {
     pub fn epg_sources(&self) -> Vec<EpgSource> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c
             .prepare("SELECT e.id,e.name,e.url,e.refresh_hours,e.last_refresh,(SELECT COUNT(*) FROM programmes WHERE source_id=e.id) FROM epg_sources e ORDER BY e.id")
             .unwrap();
@@ -379,12 +393,12 @@ impl Db {
         self.epg_sources().into_iter().find(|s| s.id == id)
     }
     pub fn add_epg_source(&self, name: &str, url: Option<&str>, refresh_hours: i64) -> i64 {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO epg_sources(name,url,refresh_hours) VALUES(?,?,?)", params![name, url, refresh_hours]).unwrap();
         c.last_insert_rowid()
     }
     pub fn delete_epg_source(&self, id: i64) -> bool {
-        self.0.lock().unwrap().execute("DELETE FROM epg_sources WHERE id=?", [id]).unwrap() > 0
+        self.conn().execute("DELETE FROM epg_sources WHERE id=?", [id]).unwrap() > 0
     }
     /// Sustituye la programación de una fuente; descarta lo que terminó hace más de un día.
     pub fn replace_programmes(&self, source: i64, progs: &[crate::epg::Prog]) -> usize {
@@ -393,7 +407,7 @@ impl Db {
 
     /// Como `replace_programmes`, guardando además los canales que declara la guía.
     pub fn replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> usize {
-        let mut c = self.0.lock().unwrap();
+        let mut c = self.conn();
         let tx = c.transaction().unwrap();
         tx.execute("DELETE FROM programmes WHERE source_id=?", [source]).unwrap();
         tx.execute("DELETE FROM epg_channels WHERE source_id=?", [source]).unwrap();
@@ -424,7 +438,7 @@ impl Db {
     }
     /// Programa actual y siguiente de cada canal de EPG (clave: id de XMLTV).
     pub fn now_next(&self, at: i64) -> std::collections::HashMap<String, NowNext> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c
             .prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE stop>? AND start<? ORDER BY channel,start")
             .unwrap();
@@ -441,12 +455,12 @@ impl Db {
     }
     /// Programas de varios canales de EPG en una ventana de tiempo.
     pub fn programmes_between(&self, from: i64, to: i64) -> Vec<crate::epg::Prog> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c.prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE stop>? AND start<? ORDER BY channel,start").unwrap();
         st.query_map(params![from, to], Self::prog_row).unwrap().flatten().collect()
     }
     pub fn programmes_for(&self, epg_id: &str, from: i64, to: i64) -> Vec<crate::epg::Prog> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c
             .prepare("SELECT channel,start,stop,title,desc FROM programmes WHERE channel=? AND stop>? AND start<? ORDER BY start")
             .unwrap();
@@ -484,32 +498,32 @@ const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,siz
 
 impl Db {
     pub fn add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> i64 {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO recordings(channel_id,channel_name,title,start,stop) VALUES(?,?,?,?,?)", params![ch.id, ch.name, title, start, stop]).unwrap();
         c.last_insert_rowid()
     }
     pub fn recordings(&self) -> Vec<Recording> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {RCOLS} FROM recordings ORDER BY start DESC,id DESC")).unwrap();
         st.query_map([], rrow).unwrap().flatten().collect()
     }
     pub fn recording(&self, id: i64) -> Option<Recording> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.query_row(&format!("SELECT {RCOLS} FROM recordings WHERE id=?"), [id], rrow).optional().unwrap()
     }
     pub fn finish_recording(&self, id: i64, status: &str, file: Option<&str>, size: i64, error: Option<&str>) {
-        self.0.lock().unwrap().execute("UPDATE recordings SET status=?,file=COALESCE(?,file),size=?,error=? WHERE id=?", params![status, file, size, error, id]).unwrap();
+        self.conn().execute("UPDATE recordings SET status=?,file=COALESCE(?,file),size=?,error=? WHERE id=?", params![status, file, size, error, id]).unwrap();
     }
     /// Pasa a «recording» solo si seguía programada (evita dobles arranques).
     pub fn claim_recording(&self, id: i64, file: &str) -> bool {
-        self.0.lock().unwrap().execute("UPDATE recordings SET status='recording',file=? WHERE id=? AND status='scheduled'", params![file, id]).unwrap() > 0
+        self.conn().execute("UPDATE recordings SET status='recording',file=? WHERE id=? AND status='scheduled'", params![file, id]).unwrap() > 0
     }
     pub fn due_recordings(&self, at: i64) -> Vec<Recording> {
         self.recordings().into_iter().filter(|r| r.status == "scheduled" && r.start <= at && r.stop > at).collect()
     }
     /// Programadas cuyo final ya pasó → «missed»; en curso al arrancar → «failed».
     pub fn sweep_recordings(&self, at: i64, startup: bool) {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("UPDATE recordings SET status='missed' WHERE status='scheduled' AND stop<=?", [at]).unwrap();
         if startup {
             c.execute("UPDATE recordings SET status='failed',error='interrumpida por un reinicio' WHERE status='recording'", []).unwrap();
@@ -517,7 +531,7 @@ impl Db {
     }
     pub fn delete_recording(&self, id: i64) -> Option<Recording> {
         let r = self.recording(id)?;
-        self.0.lock().unwrap().execute("DELETE FROM recordings WHERE id=?", [id]).unwrap();
+        self.conn().execute("DELETE FROM recordings WHERE id=?", [id]).unwrap();
         Some(r)
     }
 }
@@ -526,7 +540,7 @@ impl Db {
 impl Db {
     /// Copia consistente de toda la base de datos en `path` (que no debe existir).
     pub fn backup_to(&self, path: &Path) -> rusqlite::Result<()> {
-        self.0.lock().unwrap().execute("VACUUM INTO ?", [path.to_string_lossy().as_ref()]).map(|_| ())
+        self.conn().execute("VACUUM INTO ?", [path.to_string_lossy().as_ref()]).map(|_| ())
     }
 
     /// Sustituye el contenido por el de una copia, tras comprobar que es válida.
@@ -542,12 +556,12 @@ impl Db {
                 return Err(format!("no parece una copia de Jineterr (falta la tabla {t})"));
             }
         }
-        let mut dst = self.0.lock().unwrap();
+        let mut dst = self.conn();
         let b = rusqlite::backup::Backup::new(&src, &mut dst).map_err(|e| e.to_string())?;
         b.run_to_completion(256, std::time::Duration::ZERO, None).map_err(|e| e.to_string())?;
         drop(b);
-        // Una copia antigua puede no tener columnas añadidas después.
-        let _ = dst.execute("ALTER TABLE channels ADD COLUMN epg_id TEXT", []);
+        // Una copia antigua puede no tener tablas o columnas añadidas después.
+        migrate(&dst).map_err(|e| format!("copia restaurada, pero no se pudo actualizar su esquema: {e}"))?;
         Ok(())
     }
 }
@@ -567,7 +581,7 @@ impl Db {
     /// (tvg-id, tvg-name o nombre) y, si no, por nombre normalizado. No toca los ya enlazados a mano.
     pub fn automap(&self) -> AutoMap {
         let entries: Vec<(String, String)> = {
-            let c = self.0.lock().unwrap();
+            let c = self.conn();
             let mut st = c.prepare("SELECT id,name FROM epg_channels ORDER BY source_id,rowid").unwrap();
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect()
         };
@@ -580,6 +594,7 @@ impl Db {
             by_norm.entry(crate::epg::norm_name(name)).or_insert(id);
         }
         let mut out = AutoMap { matched: 0, already: 0, approx: Vec::new(), unmatched: Vec::new() };
+        let mut links: Vec<(String, i64)> = Vec::new();
         for ch in self.channels().into_iter().filter(|c| c.epg_id.as_deref().is_none_or(str::is_empty)) {
             if ids.contains(ch.tvg_id.as_str()) && !ch.tvg_id.is_empty() {
                 out.already += 1;
@@ -616,7 +631,7 @@ impl Db {
             });
             match found {
                 Some(id) => {
-                    self.0.lock().unwrap().execute("UPDATE channels SET epg_id=? WHERE id=?", params![id, ch.id]).unwrap();
+                    links.push((id.to_string(), ch.id));
                     out.matched += 1;
                     if approx {
                         out.approx.push(format!("{} → {}", ch.name, id));
@@ -624,6 +639,15 @@ impl Db {
                 }
                 None => out.unmatched.push(ch.name),
             }
+        }
+        // Todos los enlaces en una sola transacción: una escritura a disco en vez de una por canal.
+        if !links.is_empty() {
+            let mut c = self.conn();
+            let tx = c.transaction().unwrap();
+            for (epg, ch) in &links {
+                tx.execute("UPDATE channels SET epg_id=? WHERE id=?", params![epg, ch]).unwrap();
+            }
+            tx.commit().unwrap();
         }
         out
     }
@@ -659,7 +683,7 @@ impl Db {
     /// Fuentes del canal por orden de prioridad: la principal, los duplicados fusionados y las manuales.
     pub fn sources(&self, channel: i64) -> Vec<SourceInfo> {
         let Some(ch) = self.channel(channel) else { return Vec::new() };
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mk = |id, kind, label: String, url: String, key: Option<String>| SourceInfo { id, kind, label, host: host_of(&url), has_key: key.is_some(), url, key };
         let mut out = vec![mk(None, "primary", "Principal".into(), ch.url.clone(), ch.key.clone())];
         let mut st = c.prepare("SELECT name,url,key FROM channels WHERE merged_into=? ORDER BY position,id").unwrap();
@@ -680,18 +704,18 @@ impl Db {
 
     pub fn add_source(&self, channel: i64, url: &str, key: Option<&str>, label: &str) -> Option<i64> {
         self.channel(channel)?;
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO channel_sources(channel_id,url,key,label) VALUES(?,?,?,?)", params![channel, url, key.filter(|k| !k.is_empty()), label]).unwrap();
         Some(c.last_insert_rowid())
     }
 
     pub fn delete_source(&self, id: i64) -> bool {
-        self.0.lock().unwrap().execute("DELETE FROM channel_sources WHERE id=?", [id]).unwrap() > 0
+        self.conn().execute("DELETE FROM channel_sources WHERE id=?", [id]).unwrap() > 0
     }
 
     /// Intercambia la fuente manual con la principal del canal.
     pub fn promote_source(&self, id: i64) -> bool {
-        let mut c = self.0.lock().unwrap();
+        let mut c = self.conn();
         let tx = c.transaction().unwrap();
         let row: Option<(i64, String, Option<String>)> = tx.query_row("SELECT channel_id,url,key FROM channel_sources WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().unwrap();
         let Some((ch, url, key)) = row else { return false };
@@ -713,33 +737,35 @@ impl Db {
             }
         }
         let mut out = MergeResult { merged: 0, groups: Vec::new() };
-        let c = self.0.lock().unwrap();
+        let mut c = self.conn();
+        let tx = c.transaction().unwrap();
         for (_, mut g) in groups {
             if g.len() < 2 {
                 continue;
             }
             g.sort_by_key(|c| (c.position, c.id));
             for d in &g[1..] {
-                c.execute("UPDATE channels SET merged_into=? WHERE id=?", params![g[0].id, d.id]).unwrap();
+                tx.execute("UPDATE channels SET merged_into=? WHERE id=?", params![g[0].id, d.id]).unwrap();
                 out.merged += 1;
             }
             out.groups.push(format!("{} ({} fuentes)", g[0].name, g.len()));
         }
+        tx.commit().unwrap();
         out
     }
 
     pub fn unmerge(&self, channel: i64) -> usize {
-        self.0.lock().unwrap().execute("UPDATE channels SET merged_into=NULL WHERE merged_into=?", [channel]).unwrap()
+        self.conn().execute("UPDATE channels SET merged_into=NULL WHERE merged_into=?", [channel]).unwrap()
     }
 }
 
 
 impl Db {
     pub fn get_setting(&self, key: &str) -> Option<String> {
-        self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?", [key], |r| r.get(0)).optional().unwrap()
+        self.conn().query_row("SELECT value FROM settings WHERE key=?", [key], |r| r.get(0)).optional().unwrap()
     }
     pub fn set_setting(&self, key: &str, value: &str) {
-        self.0.lock().unwrap().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).unwrap();
+        self.conn().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).unwrap();
     }
 }
 
@@ -752,7 +778,7 @@ pub struct GroupInfo {
 
 impl Db {
     pub fn groups(&self) -> Vec<GroupInfo> {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         let mut st = c.prepare("SELECT grp,COUNT(*),COALESCE(SUM(enabled),0) FROM channels WHERE merged_into IS NULL GROUP BY grp ORDER BY grp COLLATE NOCASE").unwrap();
         st.query_map([], |r| Ok(GroupInfo { name: r.get(0)?, total: r.get(1)?, enabled: r.get(2)? })).unwrap().flatten().collect()
     }
@@ -760,7 +786,7 @@ impl Db {
     /// Activa o desactiva un grupo entero. La regla se recuerda: los canales nuevos de ese grupo
     /// que lleguen en futuras importaciones nacen con ese estado.
     pub fn set_group(&self, group: &str, enabled: bool) -> usize {
-        let c = self.0.lock().unwrap();
+        let c = self.conn();
         c.execute("INSERT INTO group_rules(grp,enabled) VALUES(?,?) ON CONFLICT(grp) DO UPDATE SET enabled=excluded.enabled", params![group, enabled as i64]).unwrap();
         c.execute("UPDATE channels SET enabled=? WHERE grp=? AND merged_into IS NULL", params![enabled as i64, group]).unwrap()
     }
@@ -930,5 +956,62 @@ mod tests {
         assert_eq!(names, ["c", "a", "b"]);
         assert!(db.delete_account(a));
         assert!(db.channels().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    /// Una copia de una versión anterior (sin `merged_into`, `tvg_name`, `epg_id`, catch-up ni las tablas
+    /// añadidas después) debe poder restaurarse y usarse sin reiniciar.
+    #[test]
+    fn restore_old_backup_migrates_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("clearkey-20260101000000.db");
+        {
+            let c = Connection::open(&old).unwrap();
+            c.execute_batch(
+                "CREATE TABLE accounts(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT,
+                   refresh_hours INTEGER NOT NULL DEFAULT 0, last_refresh INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE channels(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, src_name TEXT NOT NULL,
+                   name TEXT NOT NULL, grp TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', tvg_id TEXT NOT NULL DEFAULT '',
+                   url TEXT NOT NULL, key TEXT, number INTEGER, enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0,
+                   edited_name INTEGER NOT NULL DEFAULT 0, edited_grp INTEGER NOT NULL DEFAULT 0, edited_logo INTEGER NOT NULL DEFAULT 0,
+                   UNIQUE(account_id, src_name, url));
+                 CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
+                   admin INTEGER NOT NULL DEFAULT 0, api_token TEXT NOT NULL UNIQUE);
+                 CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+                 INSERT INTO accounts(id,name) VALUES(1,'Vieja');
+                 INSERT INTO channels(account_id,src_name,name,url) VALUES(1,'uno','Uno','http://1');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.restore_from(&old).unwrap();
+        let cs = db.channels();
+        assert_eq!(cs.len(), 1);
+        assert_eq!((cs[0].name.as_str(), cs[0].extra_sources, cs[0].epg_id.clone()), ("Uno", 0, None));
+        assert!(db.groups().len() == 1 && db.epg_sources().is_empty() && db.recordings().is_empty());
+        assert_eq!(db.get_setting("x"), None);
+        // y se puede seguir escribiendo con el esquema actual
+        assert_eq!(db.merge_duplicates().merged, 0);
+        assert_eq!(db.automap().matched, 0);
+    }
+
+    /// Un pánico con el cerrojo tomado no deja la base de datos inservible.
+    #[test]
+    fn poisoned_lock_recovers() {
+        let db = std::sync::Arc::new(Db::open(Path::new(":memory:")).unwrap());
+        let d2 = db.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = d2.0.lock().unwrap();
+            panic!("fallo simulado");
+        })
+        .join();
+        assert!(db.0.is_poisoned());
+        assert_eq!(db.user_count(), 0);
+        db.set_setting("k", "v");
+        assert_eq!(db.get_setting("k").as_deref(), Some("v"));
     }
 }

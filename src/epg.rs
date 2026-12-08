@@ -78,10 +78,20 @@ pub fn parse_time(s: &str) -> Option<i64> {
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - off)
 }
 
+/// Tamaño máximo de un XMLTV ya descomprimido (un `.gz` pequeño puede expandirse sin límite).
+pub const MAX_XMLTV_BYTES: u64 = 768 << 20;
+
 pub fn maybe_gunzip(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    gunzip_limited(bytes, MAX_XMLTV_BYTES)
+}
+
+fn gunzip_limited(bytes: Vec<u8>, max: u64) -> Result<Vec<u8>, String> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
-        flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
+        flate2::read::GzDecoder::new(&bytes[..]).take(max + 1).read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
+        if out.len() as u64 > max {
+            return Err(format!("la guía descomprimida supera el máximo de {} MB", max >> 20));
+        }
         Ok(out)
     } else {
         Ok(bytes)
@@ -180,6 +190,18 @@ pub fn parse_xmltv_full(bytes: &[u8]) -> Result<Parsed, String> {
                     if f == "title" { p.title.push_str(&txt) } else { p.desc.push_str(&txt) }
                 }
             }
+            // Texto en `<![CDATA[…]]>`: va literal, sin entidades que resolver.
+            Event::CData(t) => {
+                let txt = String::from_utf8_lossy(&t.into_inner()).into_owned();
+                if in_dn {
+                    if let Some(n) = cur_ch.as_mut().and_then(|c| c.names.last_mut()) {
+                        n.push_str(&txt);
+                    }
+                }
+                if let (Some(p), Some(f)) = (cur.as_mut(), field) {
+                    if f == "title" { p.title.push_str(&txt) } else { p.desc.push_str(&txt) }
+                }
+            }
             Event::End(e) => match e.name().as_ref() {
                 b"display-name" => in_dn = false,
                 b"channel" => {
@@ -252,6 +274,32 @@ mod tests {
         let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         e.write_all(b"<tv/>").unwrap();
         assert_eq!(maybe_gunzip(e.finish().unwrap()).unwrap(), b"<tv/>");
+        assert_eq!(maybe_gunzip(b"<tv/>".to_vec()).unwrap(), b"<tv/>");
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn cdata_titles_are_read() {
+        let xml = r#"<tv><channel id="a"><display-name><![CDATA[Canal & Uno]]></display-name></channel>
+            <programme start="20261207200000 +0000" stop="20261207210000 +0000" channel="a">
+            <title><![CDATA[Cine <clásico>]]></title><desc><![CDATA[Una & otra]]></desc></programme></tv>"#;
+        let p = parse_xmltv_full(xml.as_bytes()).unwrap();
+        assert_eq!(p.channels[0].names, vec!["Canal & Uno".to_string()]);
+        assert_eq!((p.progs[0].title.as_str(), p.progs[0].desc.as_str()), ("Cine <clásico>", "Una & otra"));
+    }
+
+    #[test]
+    fn gunzip_is_bounded() {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&vec![b'a'; 10_000]).unwrap();
+        let gz = enc.finish().unwrap();
+        assert_eq!(gunzip_limited(gz.clone(), 10_000).unwrap().len(), 10_000);
+        assert!(gunzip_limited(gz, 9_999).is_err());
         assert_eq!(maybe_gunzip(b"<tv/>".to_vec()).unwrap(), b"<tv/>");
     }
 }

@@ -35,7 +35,7 @@ El repositorio trae un [`docker-compose.yml`](docker-compose.yml) listo (red de 
 
 Si prefieres no compilar, descarga la imagen `linux/amd64` de [Releases](../../releases), cárgala y arranca sin `--build`:
 
-    docker load -i jineterr-docker-epg-final.tar.gz
+    docker load -i jineterr-docker.tar.gz
     docker compose up -d
 
 Abre `http://servidor:9192` y crea el administrador.
@@ -57,6 +57,19 @@ Contiene credenciales y claves: no la subas a ningún repositorio.
 | `--hdhr-port N` | desactivado | Puerto extra con solo las rutas HDHomeRun |
 | `--timeshift-minutes N` | desactivado | Minutos de búfer para ver con retraso (solo canales ClearKey) |
 | `JINETERR_NATIVE_CENC=0` (variable) | descifrado propio | Fuerza que descifre ffmpeg |
+
+## Actualizar
+En **Ajustes → Actualización** (solo administradores) Jineterr consulta la última versión publicada en este repositorio y, si hay
+una nueva, el botón «Actualizar» la instala: descarga el binario de la release, comprueba su suma SHA-256 y que arranca, guarda
+antes una copia de seguridad, lo pone en el lugar del actual y se reinicia solo. Los streams en curso se cortan unos segundos.
+
+- Solo hay binario publicado para Linux x86-64. En otras plataformas el panel avisa de la versión nueva pero hay que compilarla.
+- En Docker el binario nuevo vive dentro del contenedor: si lo recreas (`docker compose up --force-recreate`, `down`/`up`)
+  vuelve la versión de la imagen. Para dejarlo fijo, actualiza también la imagen (`git pull && docker compose up -d --build`).
+- Necesita salida a `api.github.com` y `github.com`. No se comprueba ni se instala nada sin que lo pidas.
+
+Publicar una versión: sube la versión en `Cargo.toml` y empuja la etiqueta `vX.Y.Z`; el flujo `Release` adjunta el binario,
+su `.sha256` y la imagen Docker.
 
 ## Docker a mano
 Para que Plex lo descubra solo hace falta red de host (el broadcast UDP no entra en la red puente de Docker) y, opcionalmente, el puerto 80
@@ -88,7 +101,8 @@ Para canales ClearKey usa tu lista original con los `#KODIPROP`. No hay importad
   `X-Forwarded-Proto` y `X-Forwarded-Host` y la cookie llevará `Secure` y las URLs de lista/HDHomeRun saldrán con tu dominio https.
 - Cambia tu contraseña desde el botón «Contraseña» (mínimo 6 caracteres).
 - El token personal va en las URLs de la lista/stream (`?token=`): quien tenga la URL puede ver tus canales. «Token» lo regenera.
-- Máx. 10 intentos de login fallidos por usuario cada 5 min.
+- Máx. 10 intentos de login fallidos por usuario y dirección IP cada 5 min.
+- Las URL de las listas y de las guías (que suelen llevar las credenciales del operador) solo las ven los administradores.
 - Con «Plex / HDHomeRun» activado, cualquiera de tu red ve los canales sin contraseña. Apágalo antes de exponer el puerto fuera de casa.
 - Los canales sin ClearKey no pasan por el proxy: `/stream/N` redirige a la URL original de la lista, así que quien los ve
   recibe esa URL (con las credenciales del operador, si las lleva).
@@ -101,7 +115,7 @@ VOD/series (Xtream), plugins, comparación con la base de datos de Dispatcharr, 
 DRM que no sea ClearKey de clave única, transcodificación, multiusuario con límites por usuario.
 
 ## Desarrollo
-`cargo test` (31 tests). Para probar de extremo a extremo hay scripts en `scripts/`:
+`cargo test`. Cada push pasa los tests en GitHub Actions. Para probar de extremo a extremo hay scripts en `scripts/`:
 `make_test_stream.sh` (DASH cifrado de prueba, requiere Docker) y `live_server.py` (lo sirve a ritmo de directo).
 
 ## Capacidad (medida)

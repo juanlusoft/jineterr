@@ -1,6 +1,9 @@
 //! Lectura del MPD DASH (SegmentTemplate + SegmentTimeline).
 type Result<T> = std::result::Result<T, String>;
 
+/// Máximo de segmentos que se aceptan en la línea de tiempo de una pista.
+const MAX_SEGMENTS: usize = 100_000;
+
 #[derive(Debug, Clone)]
 pub struct Track {
     pub kind: String,
@@ -96,8 +99,12 @@ pub fn parse_mpd(xml: &str, final_url: &str) -> Result<Streams> {
             let d = num(*s, "d").ok_or("S sin d")?.max(0) as u64;
             let mut t = num(*s, "t").map(|v| v.max(0) as u64).unwrap_or(cursor);
             for _ in 0..=num(*s, "r").unwrap_or(0).max(0) {
+                // Un `r` desmesurado en el MPD no debe reservar memoria sin límite.
+                if times.len() >= MAX_SEGMENTS {
+                    return Err("SegmentTimeline demasiado larga".into());
+                }
                 times.push((t, d));
-                t += d;
+                t = t.saturating_add(d);
             }
             cursor = t;
         }

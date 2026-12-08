@@ -1,0 +1,34 @@
+name: Release
+
+# Al subir una etiqueta vX.Y.Z se publica la versión con lo que usa el botón «Actualizar»:
+# el binario estático, su suma SHA-256 y la imagen Docker.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: La etiqueta coincide con la versión de Cargo.toml
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::Cargo.toml dice $v y la etiqueta es $GITHUB_REF_NAME"; exit 1; }
+      - name: Imagen Docker
+        run: docker build -t jineterr:latest .
+      - name: Binario, suma e imagen
+        run: |
+          id=$(docker create jineterr:latest)
+          docker cp "$id":/usr/local/bin/jineterr jineterr-x86_64-linux
+          docker rm "$id"
+          test "$(docker run --rm jineterr:latest --version)" = "jineterr ${GITHUB_REF_NAME#v}"
+          sha256sum jineterr-x86_64-linux > jineterr-x86_64-linux.sha256
+          docker save jineterr:latest | gzip > jineterr-docker.tar.gz
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" jineterr-x86_64-linux jineterr-x86_64-linux.sha256 jineterr-docker.tar.gz --title "Jineterr ${GITHUB_REF_NAME#v}" --generate-notes

@@ -494,7 +494,7 @@ function renderRecs(){
 }
 
 /* ---------------- ajustes ---------------- */
-const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['copias','Copias de seguridad','disk',1]];
+const SUBS=[['cuenta','Mi cuenta','users',0],['listas','Listas M3U','list',1],['epg','Guías (EPG)','cal',1],['grupos','Grupos','tv',1],['plex','Plex / HDHomeRun','radio',1],['usuarios','Usuarios','users',1],['limites','Límites','gauge',1],['copias','Copias de seguridad','disk',1],['version','Actualización','refresh',1]];
 const row=(l,sub,r)=>`<div class="row2"><div class="l"><b>${l}</b>${sub?`<span>${sub}</span>`:''}</div><div class="r">${r||''}</div></div>`;
 const fieldCopy=(t,w)=>`<div class="field" style="${w?`min-width:${w}px`:''}"><code>${esc(t)}</code><button class="btn sm" data-act="copy" data-t="${esc(t)}">${ic('copy')}Copiar</button></div>`;
 async function renderAjustes(){
@@ -566,6 +566,16 @@ async limites(){
   return `<div class="card"><h3>${ic('gauge')}Límites</h3><p class="d">Protege el equipo si hay muchos canales abiertos a la vez. Cuenta un stream por canal y formato en uso (los espectadores del mismo canal comparten uno) más cada catch-up, grabación o timeshift en navegador. Los que ya están viendo no se cortan; las grabaciones programadas también cuentan.</p>
   ${row('Máximo de streams simultáneos','0 = sin límite',`<input class="in" id="lim" type="number" min="0" max="1000" value="${c.max_streams}" style="width:100px"><button class="btn pri" data-act="limsave">Guardar</button>`)}
   ${row('En uso ahora','',`<b>${c.active_streams}</b>`)}</div>`},
+async version(){
+  const f=S.updForce;S.updForce=0;
+  const v=await jget('/api/update'+(f?'?force=true':''));
+  const st=v.error?`<span class="st"><span class="dot off"></span>No se pudo comprobar: ${esc(v.error)}</span>`:v.available?`<span class="st"><span class="dot"></span>Disponible la ${esc(v.latest)}</span>`:`<span class="st"><span class="dot"></span>Estás al día</span>`;
+  return `<div class="card"><h3>${ic('refresh')}Actualización</h3><p class="d">Jineterr consulta la última versión publicada en su repositorio de GitHub. Al actualizar descarga el binario nuevo, comprueba su suma SHA-256, guarda antes una copia de seguridad y se reinicia solo.</p>
+  ${row('Versión instalada','',`<b>${esc(v.current)}</b>`)}
+  ${row('Última publicada',v.url?`<a href="${esc(v.url)}" target="_blank" rel="noopener">Ver novedades</a>`:'',`<div class="sts">${st}</div>`)}
+  <div class="mf" style="justify-content:flex-start"><button class="btn" data-act="updcheck">${ic('refresh')}Comprobar ahora</button>${v.available&&v.installable?`<button class="btn pri" data-act="updo" data-v="${esc(v.latest)}">Actualizar a la ${esc(v.latest)}</button>`:''}</div>
+  ${v.available&&!v.installable?`<div class="warn">${ic('alert')}<div>Esa versión no publica un binario para este equipo: actualiza la imagen o compila desde el código.</div></div>`:''}
+  <div class="warn">${ic('alert')}<div>Los streams y las grabaciones en curso se cortan unos segundos durante el reinicio. En Docker el binario nuevo vive dentro del contenedor: si lo recreas, vuelve la versión de la imagen.</div></div></div>`},
 async copias(){
   const bs=await jget('/api/backups');
   const dt=n=>{const d=n.slice(9,23);return `${d.slice(6,8)}/${d.slice(4,6)}/${d.slice(0,4)} ${d.slice(8,10)}:${d.slice(10,12)} UTC`};
@@ -677,6 +687,12 @@ userdel:safe(async(d)=>{if(await ask(`¿Borrar al usuario «${d.n}»?`,{ok:'Borr
 userpw:(d)=>modal(`<h3>Contraseña de ${esc(d.n)}</h3><label class="f">Nueva contraseña (mín. 6)</label><input class="in" id="up" type="password" autocomplete="new-password"><div class="mf"><button class="btn" data-act="mclose">Cancelar</button><button class="btn pri" data-act="userpwsave" data-id="${d.id}">Guardar</button></div>`),
 userpwsave:safe(async(d)=>{await jpost(`/api/users/${d.id}/password`,{password:$('#up').value});mclose();toast('Contraseña cambiada','ok')}),
 limsave:safe(async()=>{await jpost('/api/settings',{max_streams:parseInt($('#lim').value)||0});await loadCfg();toast('Guardado','ok');renderAjustes();renderStatus()}),
+updcheck:()=>{S.updForce=1;renderAjustes()},
+updo:safe(async(d)=>{
+  if(!await ask(`¿Actualizar a la versión ${d.v}?`,{sub:'El servidor se reiniciará y los streams en curso se cortarán unos segundos.',ok:'Actualizar'}))return;
+  toast('Descargando la versión nueva…');await jpost('/api/update');toast('Instalada. Reiniciando…','ok');
+  for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await (await fetch('/api/status')).json();if(s.version===d.v){location.reload();return}}catch{}}
+  toast('El servidor aún no ha vuelto; recarga la página en un momento.','err')}),
 bkmake:safe(async()=>{await jpost('/api/backups');toast('Copia creada','ok');renderAjustes()}),
 bkdel:safe(async(d)=>{if(await ask('¿Borrar esta copia?',{ok:'Borrar',bad:true})){await jpost(`/api/backups/${d.n}`,undefined,'DELETE');renderAjustes()}}),
 bkrest:safe(async(d)=>{if(await ask('¿Restaurar esta copia?',{sub:'Se sustituirán TODOS los datos actuales por los de la copia.',ok:'Restaurar',bad:true})){await jpost(`/api/backups/${d.n}/restore`);location.reload()}}),

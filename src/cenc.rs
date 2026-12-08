@@ -36,7 +36,7 @@ fn hdr(buf: &[u8], off: usize) -> Result<(usize, [u8; 4], usize), String> {
         0 => (buf.len() - off, 8),
         n => (n, 8),
     };
-    if size < h || off + size > buf.len() {
+    if size < h || off.checked_add(size).is_none_or(|end| end > buf.len()) {
         return Err(format!("tamaño de caja no válido ({})", String::from_utf8_lossy(&ty)));
     }
     Ok((size, ty, h))
@@ -147,6 +147,9 @@ struct Sample {
     size: usize,
 }
 
+/// Máximo de muestras aceptadas en un `trun`.
+const MAX_SAMPLES: usize = 100_000;
+
 /// Descifra un segmento (`moof`+`mdat`) y elimina `senc`/`saiz`/`saio`/`seig`.
 pub fn decrypt_segment(seg: &[u8], key: &[u8; 16], info: TrackInfo) -> Result<Vec<u8>, String> {
     let mut buf = seg.to_vec();
@@ -187,6 +190,10 @@ pub fn decrypt_segment(seg: &[u8], key: &[u8; 16], info: TrackInfo) -> Result<Ve
             }
             let fl = be32(tp) & 0x00FF_FFFF;
             let n = be32(&tp[4..]) as usize;
+            // Un segmento real trae unos cientos de muestras; un contador absurdo agotaría la memoria.
+            if n > MAX_SAMPLES {
+                return Err(format!("trun con demasiadas muestras ({n})"));
+            }
             let mut q = 8;
             let start = if fl & 0x1 != 0 {
                 let d = i32::from_be_bytes(tp.get(q..q + 4).ok_or("trun corto")?.try_into().unwrap());
@@ -209,7 +216,7 @@ pub fn decrypt_segment(seg: &[u8], key: &[u8; 16], info: TrackInfo) -> Result<Ve
                 if fl & 0x400 != 0 { q += 4 }
                 if fl & 0x800 != 0 { q += 4 }
                 samples.push(Sample { pos, size });
-                pos += size;
+                pos = pos.checked_add(size).ok_or("muestra fuera del segmento")?;
             }
             next_pos = pos;
         }
@@ -246,7 +253,8 @@ pub fn decrypt_segment(seg: &[u8], key: &[u8; 16], info: TrackInfo) -> Result<Ve
                     q += 6;
                 }
             }
-            let data = buf.get_mut(s.pos..s.pos + s.size).ok_or("muestra fuera del segmento")?;
+            let end = s.pos.checked_add(s.size).ok_or("muestra fuera del segmento")?;
+            let data = buf.get_mut(s.pos..end).ok_or("muestra fuera del segmento")?;
             let mut iv16 = [0u8; 16];
             iv16[..iv_n].copy_from_slice(iv);
             let mut c = Cipher::new(key.into(), (&iv16).into());
@@ -255,9 +263,10 @@ pub fn decrypt_segment(seg: &[u8], key: &[u8; 16], info: TrackInfo) -> Result<Ve
             } else {
                 let mut o = 0usize;
                 for (clear, enc) in subs {
-                    o += clear;
-                    c.apply_keystream(data.get_mut(o..o + enc).ok_or("subsample fuera de la muestra")?);
-                    o += enc;
+                    o = o.checked_add(clear).ok_or("subsample fuera de la muestra")?;
+                    let end = o.checked_add(enc).ok_or("subsample fuera de la muestra")?;
+                    c.apply_keystream(data.get_mut(o..end).ok_or("subsample fuera de la muestra")?);
+                    o = end;
                 }
             }
         }

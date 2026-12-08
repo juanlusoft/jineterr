@@ -11,3 +11,4 @@ pub mod catchup;
 pub mod hdhr;
 pub mod ssdp;
 pub mod cenc;
+pub mod update;
