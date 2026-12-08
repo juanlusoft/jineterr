@@ -2,6 +2,7 @@
 
 Servidor IPTV en Rust centrado en canales **DASH con cifrado ClearKey** (`#KODIPROP`), con interfaz web.
 Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están en «Qué no hace».
+La interfaz está en español y en inglés (se elige sola según el navegador, y se cambia en Ajustes → Mi cuenta o en la pantalla de acceso); los mensajes de error que envía el servidor siguen en español en ambos idiomas.
 
 ## Qué hace
 - **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales, una o varias: `KID:KEY,KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive en hexadecimal o base64url, `drm_legacy`/`drm` de Kodi 21; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
