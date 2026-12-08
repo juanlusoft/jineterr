@@ -37,6 +37,8 @@ struct App {
     update: Arc<Mutex<Option<(i64, jineterr::update::Latest)>>>,
     /// Quién está viendo qué (límite por usuario, estadísticas e historial).
     watch: Arc<Watchers>,
+    /// Nombres de equipo de las IP de los espectadores (DNS inverso, con caché).
+    names: Arc<jineterr::names::Names>,
 }
 
 /// Cómo se autenticó la petición (se inserta en la petición junto al usuario).
@@ -1627,7 +1629,46 @@ async fn sessions(State(a): State<App>, Extension(u): Extension<User>) -> Json<V
             out.push(serde_json::json!({ "channel": w.channel, "format": w.format, "viewers": 1, "bytes": w.bytes, "started": w.since, "kind": "catch-up", "bitrate_bps": w.bitrate_bps, "watchers": [w] }));
         }
     }
+    if u.admin {
+        let ips = out.iter().flat_map(|v| v["watchers"].as_array().into_iter().flatten()).filter_map(|w| w["ip"].as_str().map(String::from)).collect();
+        let names = hosts(&a, ips).await;
+        for w in out.iter_mut().filter_map(|v| v["watchers"].as_array_mut()).flatten() {
+            w["host"] = serde_json::json!(w["ip"].as_str().and_then(|ip| names.get(ip)));
+        }
+    }
     Json(out)
+}
+
+/// Nombre de cada IP: el que le puso el administrador o, si no, el que dé la red (DNS inverso).
+async fn hosts(a: &App, ips: std::collections::HashSet<String>) -> HashMap<String, String> {
+    let found = futures_util::future::join_all(ips.into_iter().map(|ip| async move {
+        let name = match a.db.get_setting(&format!("device:{ip}")).filter(|n| !n.is_empty()) {
+            Some(n) => Some(n),
+            None => a.names.resolve(&ip).await,
+        };
+        (ip, name)
+    }))
+    .await;
+    found.into_iter().filter_map(|(ip, n)| Some((ip, n?))).collect()
+}
+
+#[derive(Deserialize)]
+struct DeviceBody {
+    ip: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// Pone (o quita, con el nombre vacío) el nombre de un equipo por su IP. Solo administradores.
+async fn set_device(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<DeviceBody>) -> Result<StatusCode, ApiErr> {
+    admin(&u)?;
+    let ip: std::net::IpAddr = b.ip.trim().parse().map_err(|_| (StatusCode::BAD_REQUEST, "dirección IP no válida".to_string()))?;
+    let name = b.name.trim();
+    if name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return Err((StatusCode::BAD_REQUEST, "el nombre del equipo admite hasta 60 caracteres".to_string()));
+    }
+    a.db.try_set_setting(&format!("device:{ip}"), name).map_err(dbe)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -1638,12 +1679,21 @@ struct HistQ {
 }
 
 /// Historial de visionado, lo más reciente primero (solo administradores).
-async fn history(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<HistQ>) -> Result<Json<Vec<jineterr::db::HistoryRow>>, ApiErr> {
+async fn history(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<HistQ>) -> Result<Json<Vec<serde_json::Value>>, ApiErr> {
     admin(&u)?;
     let db = a.db.clone();
     let rows = tokio::task::spawn_blocking(move || db.history(q.limit.unwrap_or(100), q.user.as_deref(), q.channel.as_deref()))
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let names = hosts(&a, rows.iter().map(|r| r.ip.clone()).collect()).await;
+    let rows = rows
+        .iter()
+        .map(|r| {
+            let mut v = serde_json::to_value(r).unwrap();
+            v["host"] = serde_json::json!(names.get(&r.ip));
+            v
+        })
+        .collect();
     Ok(Json(rows))
 }
 
@@ -1708,7 +1758,7 @@ async fn main() {
     // Las señales se escuchan desde el principio: como PID 1 (Docker) un SIGTERM sin manejador se ignoraría.
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("no se pudo escuchar SIGTERM");
     let db = Arc::new(Db::open(&data.join("jineterr.db")).expect("no se pudo abrir la base de datos"));
-    let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default(), update: Default::default(), watch: Watchers::new(db.clone()) };
+    let app = App { db: db.clone(), attempts: Arc::new(Mutex::new(HashMap::new())), hub: Arc::new(Hub::new(arg(&args, "--timeshift-minutes").and_then(|v| v.parse().ok()).unwrap_or(0), data.join("timeshift"))), rec: Recorder::new(data.join("recordings")), data: data.clone(), hdhr_udp: Default::default(), update: Default::default(), watch: Watchers::new(db.clone()), names: Default::default() };
     app.hub.set_max(app.db.get_setting("max_streams").and_then(|v| v.parse().ok()).unwrap_or(0));
     jineterr::webhooks::start(app.db.clone());
     // Los listeners dejan de aceptar conexiones cuando se cancela este token (apagado ordenado).
@@ -1773,6 +1823,7 @@ async fn main() {
         .route("/api/channels/{id}/guide", get(guide))
         .route("/api/sessions", get(sessions))
         .route("/api/history", get(history))
+        .route("/api/devices", post(set_device))
         .route("/api/history/top", get(history_top))
         .route("/api/settings", get(get_settings).post(put_settings))
         .route("/api/update", get(get_update).post(do_update))
@@ -1975,6 +2026,7 @@ mod user_limit_tests {
             hdhr_udp: Default::default(),
             update: Default::default(),
             watch: Watchers::new(db),
+            names: Default::default(),
         };
         (a, dir)
     }

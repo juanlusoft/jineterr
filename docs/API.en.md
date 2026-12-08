@@ -4,13 +4,13 @@
 
 Error messages and other texts returned by the server are in Spanish; this document quotes them verbatim.
 
-Reference for the HTTP API of the Jineterr server, written from the source code (`src/main.rs` and the modules that register routes: `h78.rs`, `h3.rs` and `h10.rs`), not from the README. It describes version 1.3.2 of the code; the running version is given by `GET /api/status`.
+Reference for the HTTP API of the Jineterr server, written from the source code (`src/main.rs` and the modules that register routes: `h78.rs`, `h3.rs` and `h10.rs`), not from the README. It describes version 1.3.3 of the code; the running version is given by `GET /api/status`.
 
 - **Base URL:** `http://HOST:9192` (default port 9192; `--port` changes it). With `--hdhr-port N` the server also listens on that port with a minimal set of routes (see [HDHomeRun](#hdhomerun)).
 - **Format:** JSON, unless the endpoint says otherwise (HTML, M3U, XMLTV, MPEG-TS, MP4, binaries or text).
 - **Dates and times:** integers in Unix seconds (UTC).
 - **Identifiers:** `{id}` is the numeric identifier of the channel, account, source, rule, user, recording or webhook, depending on the route.
-- **Routes:** there are 112 combinations of method and path (105 on the main port and 7 on the `--hdhr-port` port). The [final table](#route-table) lists all of them.
+- **Routes:** there are 113 combinations of method and path (106 on the main port and 7 on the `--hdhr-port` port). The [final table](#route-table) lists all of them.
 
 ## Conventions and errors
 
@@ -78,7 +78,7 @@ Web interface (HTML embedded in the binary). Access: public. Response `text/html
 Access: public.
 
 ```json
-{ "setup_needed": false, "version": "1.3.2" }
+{ "setup_needed": false, "version": "1.3.3" }
 ```
 
 `setup_needed` is `true` while no user exists.
@@ -994,7 +994,7 @@ Active broadcast sessions: one per channel and format (viewers of the same chann
     "native_cenc": true, "kind": "clearkey",
     "bitrate_bps": 4200000,
     "watchers": [
-      { "user": "ana", "user_id": 2, "ip": "192.168.1.30", "client": "VLC/3.0.20", "via": "token API",
+      { "user": "ana", "user_id": 2, "ip": "192.168.1.30", "host": "portatil-ana.lan", "client": "VLC/3.0.20", "via": "token API",
         "channel": 12, "channel_name": "La 1 HD", "format": "ts", "kind": "live",
         "since": 1796640000, "bytes": 24056960, "bitrate_bps": 2100000 }
     ]
@@ -1006,7 +1006,7 @@ Active broadcast sessions: one per channel and format (viewers of the same chann
 - Session `kind`: `clearkey` (DASH decrypted by Jineterr) or `directo` (`ffmpeg` reads the URL and remuxes). Catch-up entries carry `kind: "catch-up"`, `viewers: 1` and do not carry the diagnostic counters or `native_cenc`.
 - Upstream diagnostics (filled in for `clearkey` sessions; for `directo` they stay at 0): `segments` and `seg_errors` (segments downloaded and errors), `refreshes` and `refresh_errors` (reads of the MPD playlist), `skipped` (lost segments), `max_gap_ms` (longest wait between segments), `max_fetch_ms` and `avg_fetch_ms` (maximum and average duration of a segment download), `slow_fetches` (downloads longer than 1500 ms) and `decrypt_errors` (unreadable segments that were skipped). `native_cenc`: whether Jineterr does the decryption.
 - `bitrate_bps`: bits per second sent in the last ~10 s. Only for administrators; for everyone else it is `0`.
-- `watchers`: only for administrators (for everyone else, `[]`). `user` is `HDHomeRun (abierto)` for the client without an account. `via`: `sesión web`, `token API`, `HDHomeRun abierto` or `Xtream`. `kind`: `live`, `timeshift` or `catchup`. `client` is the User-Agent (max. 200 characters). The IP is the socket's: behind a reverse proxy, the proxy's. Recordings and recording playback do not appear here.
+- `watchers`: only for administrators (for everyone else, `[]`). `user` is `HDHomeRun (abierto)` for the client without an account. `via`: `sesión web`, `token API`, `HDHomeRun abierto` or `Xtream`. `kind`: `live`, `timeshift` or `catchup`. `client` is the User-Agent (max. 200 characters). `host` is the device name: the one the administrator set with [`POST /api/devices`](#post-apidevices) or, failing that, the one the network's name server gives for that IP (reverse DNS query, private IPv4 only, cached for 10 minutes); `null` if there is none. The IP is the socket's: behind a reverse proxy, the proxy's. Recordings and recording playback do not appear here.
 - A user with limited groups receives only the sessions of channels they can see. Catch-up entries are received only by administrators.
 
 ### GET /api/history
@@ -1024,7 +1024,13 @@ Viewing history, most recent first. Access: administrator. It is written when th
     "client": "VLC/3.0", "started_at": 1796640000, "ended_at": 1796643600, "bytes": 912345678 } ]
 ```
 
-`kind` is `live`, `timeshift` or `catchup`.
+`kind` is `live`, `timeshift` or `catchup`. `host` is the device name, as in [`/api/sessions`](#get-apisessions) (resolved when queried, not when the row is written).
+
+### POST /api/devices
+
+Names a device by its IP, so it can be recognised in sessions and history. Access: administrator. Body `{ "ip": "192.168.1.4", "name": "Plex del salón" }`; an empty or missing `name` removes it. Response `204`.
+
+Errors: `400` `dirección IP no válida` or `el nombre del equipo admite hasta 60 caracteres`.
 
 ### GET /api/history/top
 
@@ -1131,7 +1137,7 @@ Response `{ "version": "1.3.0" }`. Errors: `502` if GitHub does not respond; `40
 
 ## Route table
 
-112 combinations of method and path: 105 on the main port and 7 on the `--hdhr-port` one. "Credentials in the URL" means the Jineterr username and password in the URL itself, with Xtream enabled.
+113 combinations of method and path: 106 on the main port and 7 on the `--hdhr-port` one. "Credentials in the URL" means the Jineterr username and password in the URL itself, with Xtream enabled.
 
 | Method | Path | Access | Port |
 |---|---|---|---|
@@ -1229,6 +1235,7 @@ Response `{ "version": "1.3.0" }`. Errors: `502` if GitHub does not respond; `40
 | POST | `/api/webhooks/{id}/test` | administrator | main |
 | GET | `/api/sessions` | user (restricted view) | main |
 | GET | `/api/history` | administrator | main |
+| POST | `/api/devices` | administrator | main |
 | GET | `/api/history/top` | administrator | main |
 | GET | `/api/settings` | administrator | main |
 | POST | `/api/settings` | administrator | main |

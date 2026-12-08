@@ -51,6 +51,7 @@ main{display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .search input:focus,.in:focus{border-color:var(--ac);box-shadow:0 0 0 3px #7b61ff33}
 .pill{display:flex;align-items:center;gap:8px;background:var(--s1);border:1px solid var(--line);border-radius:99px;padding:7px 13px;color:var(--mu);font-size:12.5px;white-space:nowrap}
 .pill b{color:var(--tx)}
+.pill[data-act]{cursor:pointer}.pill[data-act]:hover{border-color:var(--mu);color:var(--tx)}
 .top .sp{flex:1}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--s2);border-radius:10px;padding:8px 13px;cursor:pointer;font-weight:500;transition:.15s;white-space:nowrap;text-decoration:none;color:var(--tx)}
 .btn:hover{background:var(--s3)}
@@ -97,7 +98,8 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
 .live{display:flex;align-items:center;gap:6px;color:#ff8a95;font-size:11.5px;font-weight:700;margin-right:6px;white-space:nowrap}
 .live i{width:7px;height:7px;border-radius:99px;background:var(--bad);animation:p 1.4s infinite}
 @keyframes p{50%{opacity:.25}}
-.eye{font-size:11.5px;color:var(--mu);display:flex;align-items:center;gap:4px}
+.eye{font-size:11.5px;color:var(--mu);display:flex;align-items:center;gap:4px;cursor:pointer}
+.who{display:block!important;cursor:pointer;margin-top:2px}.who>div{display:flex;flex-direction:column;align-items:flex-start;gap:0;padding:3px 0 3px 15px;line-height:1.25;min-width:0}.who b,.who small{max-width:100%}.who b{font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.who small{color:var(--mu);overflow-wrap:anywhere}
 
 /* reproductor */
 .player{position:sticky;top:0;background:var(--s1);border:1px solid var(--line);border-radius:18px;overflow:hidden}
@@ -295,7 +297,7 @@ select.in{appearance:auto}
     <div class="top">
       <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" data-i18n-placeholder="search.ph" autocomplete="off"></div>
       <div class="sp"></div>
-      <div class="pill adm" id="pill"></div>
+      <div class="pill adm" id="pill" role="button" tabindex="0" data-act="who" data-i18n-title="status.who"></div>
       <button class="btn" data-act="logout" data-i18n-title="btn.logout.title"><svg class="i"><use href="#i-out"/></svg><span class="lbl" data-i18n="btn.logout"></span></button>
     </div>
 
@@ -481,8 +483,18 @@ es:{
 "live.since":"desde {time}",
 "live.unident":"+{n} sin identificar (grabaciones u otros procesos internos)",
 "th.user":"Usuario",
-"th.ip":"IP",
+"th.ip":"Equipo",
+"dev.edit":"Poner nombre a este equipo",
+"dev.title":"Nombre para {ip}",
+"dev.label":"Nombre del equipo",
+"dev.sub":"Por ejemplo «Portátil de Ana» o «Plex del salón». Déjalo vacío para usar el nombre que dé tu red, si lo da.",
+"dev.saved":"Nombre guardado",
 "th.client":"Cliente",
+"cli.browser":"Navegador ({b})",
+"cli.tuner":"Plex, Jellyfin o Emby (sintonizador)",
+"cli.ffmpeg":"ffmpeg (Plex, Jellyfin, Emby…)",
+"cli.unknown":"Sin identificar",
+"status.who":"Ver quién lo está viendo",
 "th.since":"Desde",
 "th.sent":"Enviado",
 "th.bitrate":"Bitrate",
@@ -940,8 +952,18 @@ en:{
 "live.since":"since {time}",
 "live.unident":"+{n} unidentified (recordings or other internal processes)",
 "th.user":"User",
-"th.ip":"IP",
+"th.ip":"Device",
+"dev.edit":"Name this device",
+"dev.title":"Name for {ip}",
+"dev.label":"Device name",
+"dev.sub":"For example \"Ana's laptop\" or \"Living-room Plex\". Leave it empty to use the name your network gives, if any.",
+"dev.saved":"Name saved",
 "th.client":"Client",
+"cli.browser":"Browser ({b})",
+"cli.tuner":"Plex, Jellyfin or Emby (tuner)",
+"cli.ffmpeg":"ffmpeg (Plex, Jellyfin, Emby…)",
+"cli.unknown":"Unidentified",
+"status.who":"See who is watching",
 "th.since":"Since",
 "th.sent":"Sent",
 "th.bitrate":"Bitrate",
@@ -1378,9 +1400,14 @@ function render(){
   renderStatus();
   ({canales:renderCanales,guia:renderGuia,grab:renderRecs,ajustes:renderAjustes})[S.view]();
 }
+const whoTitle=id=>{const ws=(S.sessions||[]).filter(s=>s.channel===id).flatMap(s=>s.watchers||[]);return ws.length?ws.map(w=>`${w.user} · ${w.host?w.host+' ('+w.ip+')':w.ip} · ${cliName(w.client,w.via)}`).join('\n'):tx('ch.viewers')};
+function whoHtml(){
+  const ws=(S.sessions||[]).flatMap(s=>s.watchers||[]);
+  if(!S.me.admin||!ws.length)return '';
+  return `<div class="who" data-act="who" title="${ta('status.who')}">${ws.slice(0,6).map(w=>`<div><b>${esc(w.channel_name)}</b><small>${esc(cliName(w.client,w.via))} · ${esc(w.host||w.ip)}</small></div>`).join('')}${ws.length>6?`<div><small>+${ws.length-6}</small></div>`:''}</div>`}
 function renderStatus(){
   const n=S.sessions.length,viewers=Object.values(S.live).reduce((a,b)=>a+b,0);
-  $('#status').innerHTML=`<div><span class="dot"></span>${t('status.up')}</div><div><span class="dot ${n?'':'off'}"></span>${n?`${t('status.streams',{n})} · ${t('status.viewers',{n:viewers})}`:t('status.none')}</div>`+(S.me.admin&&S.cfg?`<div><span class="dot ${S.hd?.open?'':'off'}"></span>${S.hd?.open?t('status.plex_on'):t('status.plex_off')}</div>`:'');
+  $('#status').innerHTML=`<div><span class="dot"></span>${t('status.up')}</div><div><span class="dot ${n?'':'off'}"></span>${n?`${t('status.streams',{n})} · ${t('status.viewers',{n:viewers})}`:t('status.none')}</div>`+whoHtml()+(S.me.admin&&S.cfg?`<div><span class="dot ${S.hd?.open?'':'off'}"></span>${S.hd?.open?t('status.plex_on'):t('status.plex_off')}</div>`:'');
   if(S.cfg)$('#pill').innerHTML=`${ic('gauge')}${t('pill.streams',{a:S.cfg.active_streams,m:S.cfg.max_streams||tx('pill.nolimit')})}`;
 }
 
@@ -1393,7 +1420,7 @@ function rowHtml(c){
   return `<div class="ch${playing?' playing':''}${c.enabled?'':' dis'}">${logo(c)}
   <div style="min-width:0"><div class="nm">${S.me.admin?`<input type="checkbox" class="ck" data-act="sel" data-id="${c.id}" ${S.sel.has(c.id)?'checked':''} title="${ta('ch.select')}">`:''}${esc(c.name)}${c.has_key?'<span class="tg">ClearKey</span>':''}${c.has_catchup?`<span class="tg c">${th('tag.catchup')}</span>`:''}${c.extra_sources?`<span class="tg v" title="${ta('ch.altsrc')}">×${c.extra_sources+1}</span>`:''}${c.enabled?'':`<span class="tg g">${th('ch.disabled')}</span>`}</div>
   ${nw?`<div class="nw"><b>${esc(nw.title)}</b><span class="hr">${fmtT(nw.start)} – ${fmtT(nw.stop)}</span></div><div class="prog"><i style="width:${pct}%"></i></div>${nx?`<div class="nx">${th('ch.next',{title:nx.title,time:fmtT(nx.start)})}</div>`:''}`:`<div class="nw"><b style="color:var(--mu2);font-weight:400">${c.group?esc(c.group):th('ch.noguide')}</b></div>`}</div>
-  <div class="acts">${v?`<span class="eye" title="${ta('ch.viewers')}">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">${th('kind.live')}</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="${ta('ch.more')}">${ic('more')}</button></div></div>`;
+  <div class="acts">${v?`<span class="eye" ${S.me.admin?'data-act="who"':''} title="${esc(whoTitle(c.id))}">${ic('users')}${v}</span>`:''}${playing?`<span class="live"><i></i><span class="lbl">${th('kind.live')}</span></span><button class="btn sm bad" data-act="stop">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:`<button class="btn sm" data-act="play" data-id="${c.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button>`}<button class="btn sm ic" data-act="chmenu" data-id="${c.id}" title="${ta('ch.more')}">${ic('more')}</button></div></div>`;
 }
 function renderList(){const l=filtered();$('#chlist').innerHTML=l.length?l.map(rowHtml).join(''):`<div class="empty">${S.chs.length?t('list.nomatch'):(S.me.admin?t('list.empty_admin'):t('list.empty'))}</div>`;renderBulk()}
 function renderBulk(){
@@ -1481,14 +1508,25 @@ async function renderAjustes(){
   if(rt===S.rt&&S.view==='ajustes')$('#sc').innerHTML=h;
 }
 const userTags=u=>{const t=[];if(u.max_streams)t.push(`<span class="tg c">${th('user.maxstreams',{n:+u.max_streams})}</span>`);if(u.expires_at){const ex=u.expires_at<=now();t.push(`<span class="tg ${ex?'w':'g'}">${ex?th('user.expired',{d:fmtD(u.expires_at)}):th('user.expires',{d:fmtD(u.expires_at)})}</span>`)}if(u.groups&&u.groups.length)t.push(`<span class="tg g">${th('user.groups',{n:u.groups.length})}</span>`);return t.length?' '+t.join(' '):''};
+// Nombre legible del reproductor a partir de su User-Agent (y de la vía de acceso, para el sintonizador abierto).
+const CLI=[[/plex/i,'Plex'],[/jellyfin/i,'Jellyfin'],[/emby/i,'Emby'],[/tivimate/i,'TiviMate'],[/smarters/i,'IPTV Smarters'],[/ott ?navigator/i,'OTT Navigator'],[/kodi|xbmc/i,'Kodi'],[/vlc/i,'VLC'],[/mpv/i,'mpv'],[/exoplayer|media3/i,'ExoPlayer (Android)'],[/applecoremedia|avfoundation/i,'Apple (iOS/tvOS)'],[/curl/i,'curl'],[/wget/i,'wget']];
+function cliName(ua,via){ua=ua||'';
+  const m=CLI.find(([re])=>re.test(ua));if(m)return m[1];
+  if(/lavf|ffmpeg|libav/i.test(ua))return via==='HDHomeRun abierto'?tx('cli.tuner'):tx('cli.ffmpeg');
+  if(/mozilla/i.test(ua)){const b=/edg\//i.test(ua)?'Edge':/firefox/i.test(ua)?'Firefox':/chrome|crios/i.test(ua)?'Chrome':/safari/i.test(ua)?'Safari':'web';return tx('cli.browser',{b})}
+  if(!ua)return via==='HDHomeRun abierto'?tx('cli.tuner'):tx('cli.unknown');
+  return ua.split(/[\/ (]/)[0]||tx('cli.unknown')}
+// Equipo: nombre (el que puso el administrador o el que da la red) sobre la IP, con un lápiz para nombrarlo.
+const hostCell=(ip,host)=>`<div style="display:flex;align-items:center;gap:8px"><div>${host?`<b>${esc(host)}</b><br><small style="color:var(--mu)">${esc(ip)}</small>`:esc(ip)}</div>${S.me.admin&&ip?`<button class="btn sm ic" data-act="devname" data-ip="${esc(ip)}" data-name="${esc(host||'')}" title="${ta('dev.edit')}">${ic('edit')}</button>`:''}</div>`;
+const cliCell=(ua,via)=>`<b>${esc(cliName(ua,via))}</b>${ua?`<br><small style="color:var(--mu)">${esc(ua)}</small>`:''}`;
 function liveHtml(){
   const ss=S.sessions||[];
   if(!ss.length)return `<div class="empty">${t('live.nobody')}</div>`;
   return ss.map(s=>{const c=chById(s.channel),ws=s.watchers||[],extra=Math.max(0,(s.viewers||0)-ws.length);
     return `<div style="margin-top:14px"><b>${c?esc(c.name):t('live.chan',{id:s.channel})}</b> <span class="tg c">${esc(s.kind)}</span> <span class="tg g">${esc(s.format)}</span> <small style="color:var(--mu)">${t('status.viewers',{n:+s.viewers})} · ${fmtBr(s.bitrate_bps||0)} · ${fmtB(s.bytes)} ${t('live.since',{time:fmtT(s.started)})}</small></div>
-    <div class="tblw"><table class="tbl"><tr><th>${t('th.user')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.since')}</th><th>${t('th.sent')}</th><th>${t('th.bitrate')}</th></tr>${ws.map(w=>`<tr><td>${esc(w.user)}<br><small style="color:var(--mu)">${esc(w.via)}${w.kind==='timeshift'?' · '+t('tag.timeshift'):''}</small></td><td>${esc(w.ip)}</td><td>${esc(w.client||'—')}</td><td>${esc(fmtT(w.since))}</td><td>${fmtB(w.bytes)}</td><td>${fmtBr(w.bitrate_bps)}</td></tr>`).join('')}${extra?`<tr><td colspan="6"><small style="color:var(--mu)">${t('live.unident',{n:extra})}</small></td></tr>`:''}</table></div>`}).join('')}
+    <div class="tblw"><table class="tbl"><tr><th>${t('th.user')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.since')}</th><th>${t('th.sent')}</th><th>${t('th.bitrate')}</th></tr>${ws.map(w=>`<tr><td>${esc(w.user)}<br><small style="color:var(--mu)">${esc(w.via)}${w.kind==='timeshift'?' · '+t('tag.timeshift'):''}</small></td><td>${hostCell(w.ip,w.host)}</td><td>${cliCell(w.client,w.via)}</td><td>${esc(fmtT(w.since))}</td><td>${fmtB(w.bytes)}</td><td>${fmtBr(w.bitrate_bps)}</td></tr>`).join('')}${extra?`<tr><td colspan="6"><small style="color:var(--mu)">${t('live.unident',{n:extra})}</small></td></tr>`:''}</table></div>`}).join('')}
 const topHtml=(t,l)=>`<b>${t}</b>`+(l.length?l.map(i=>`<div class="item"><div class="l"><b>${esc(i.name)}</b><small>${th('top.views',{n:+i.sessions})} · ${fmtB(i.bytes)}</small></div><div class="acts">${fmtDur(i.seconds)}</div></div>`).join(''):`<div class="empty" style="padding:14px">${th('top.nodata')}</div>`);
-const histHtml=rows=>rows.length?`<div class="tblw"><table class="tbl"><tr><th>${t('th.end')}</th><th>${t('th.user')}</th><th>${t('th.channel')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.duration')}</th><th>${t('th.data')}</th></tr>${rows.map(r=>`<tr><td>${esc(fmtDT(r.ended_at))}</td><td>${esc(r.user)}</td><td>${esc(r.channel)}${r.kind==='live'?'':` <span class="tg g">${esc(r.kind)}</span>`}</td><td>${esc(r.ip)}</td><td>${esc(r.client||'—')}</td><td>${fmtDur(r.ended_at-r.started_at)}</td><td>${fmtB(r.bytes)}</td></tr>`).join('')}</table></div>`:`<div class="empty">${t('hist.none')}</div>`;
+const histHtml=rows=>rows.length?`<div class="tblw"><table class="tbl"><tr><th>${t('th.end')}</th><th>${t('th.user')}</th><th>${t('th.channel')}</th><th>${t('th.ip')}</th><th>${t('th.client')}</th><th>${t('th.duration')}</th><th>${t('th.data')}</th></tr>${rows.map(r=>`<tr><td>${esc(fmtDT(r.ended_at))}</td><td>${esc(r.user)}</td><td>${esc(r.channel)}${r.kind==='live'?'':` <span class="tg g">${esc(r.kind)}</span>`}</td><td>${hostCell(r.ip,r.host)}</td><td>${cliCell(r.client,r.user==='HDHomeRun (abierto)'?'HDHomeRun abierto':'')}</td><td>${fmtDur(r.ended_at-r.started_at)}</td><td>${fmtB(r.bytes)}</td></tr>`).join('')}</table></div>`:`<div class="empty">${t('hist.none')}</div>`;
 const histUrl=()=>{const p=new URLSearchParams({limit:'200'});if(S.hq.user)p.set('user',S.hq.user);if(S.hq.channel)p.set('channel',S.hq.channel);return '/api/history?'+p};
 const SEC={
 async estadisticas(){
@@ -1714,6 +1752,8 @@ grp:(d)=>{S.group=d.g;renderCanales()},
 ggrp:(d)=>{S.gGroup=d.g;renderGuia()},
 logout:safe(async()=>{await fetch('/api/logout',{method:'POST'});location.reload()}),
 mclose:()=>mclose(false),mok:()=>mclose(true),
+devname:safe(async(d)=>{const back=!!$('#modal #st-live');const n=await askText(tx('dev.title',{ip:d.ip}),tx('dev.label'),d.name||'',{sub:tx('dev.sub')});if(n!==null){const r=await api('/api/devices','POST',{ip:d.ip,name:n});if(!r.ok)throw new Error(await r.text());toast(tx('dev.saved'))}if(back)return A.who();await loadLive();renderStatus();const e=$('#st-live');if(e)e.innerHTML=liveHtml();const h=$('#st-hist');if(h)h.innerHTML=histHtml(await jget(histUrl()))}),
+who:safe(async()=>{if(!S.me.admin)return;await loadLive();modal(`<h3>${t('st.live.title')}</h3><p class="d">${t('st.live.d')}</p><div id="st-live">${liveHtml()}</div>`,true)}),
 copy:(d)=>copy(d.t),
 swflip:(d,t)=>t.classList.toggle('on'),
 play:(d)=>{mclose();startPlay({kind:'live',id:+d.id,src:`/play/${d.id}`})},
@@ -1850,7 +1890,7 @@ document.addEventListener('keydown',e=>{
 
 /* ---------------- refrescos periódicos ---------------- */
 function startTimers(){
-  setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();if(S.view==='ajustes'&&S.sub==='estadisticas'){const e=$('#st-live');if(e)e.innerHTML=liveHtml()}if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
+  setInterval(async()=>{if(!S.me||document.hidden)return;try{const ch=await loadLive();await loadCfg();renderStatus();{const e=$('#st-live');if(e)e.innerHTML=liveHtml()}if(ch&&S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||'')){renderList();if(S.play?.kind==='live')renderDock()}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{const before=S.recs.map(r=>r.status).join();await loadRecs();if(before!==S.recs.map(r=>r.status).join()||S.recs.some(r=>r.status==='recording')){if(S.view==='grab')renderRecList();$('#n-rec').hidden=!S.recs.some(r=>r.status==='scheduled'||r.status==='recording')}}catch{}},5000);
   setInterval(async()=>{if(!S.me||document.hidden)return;try{await loadNow();if(S.view==='canales'&&!$('#modal').classList.contains('on')&&!/input|textarea/i.test(document.activeElement?.tagName||''))renderList();if(S.view==='guia')renderGuia()}catch{}},60000);
 }

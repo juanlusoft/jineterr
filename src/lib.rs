@@ -18,3 +18,4 @@ pub mod robust;
 pub mod webhooks;
 pub mod chanmgmt;
 pub mod dvr;
+pub mod names;

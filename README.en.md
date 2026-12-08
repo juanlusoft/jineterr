@@ -41,7 +41,7 @@ The interface is available in Spanish and English: it picks one from your browse
 **Administration**
 - **Users**: the first start creates the administrator; regular users can only browse and watch. Each can have a simultaneous-stream limit, an expiry date and a set of visible groups. Passwords use argon2id, sessions use a cookie, and each user has a personal token for player URLs.
 - **Limits**: on streams overall, per user and per provider account (plus a custom User-Agent per account).
-- **Statistics**: who is watching what right now, history and most-watched channels.
+- **Statistics**: who is watching what right now (user, device, IP and player; the stream counter at the top opens it), history and most-watched channels. Each device can be given a name.
 - **Webhooks**: notifications to Home Assistant, ntfy, n8n and the like (playback start and stop, recordings, refreshes, source failover, new version, failed sign-ins), with optional HMAC signature.
 - **Backups**: manual, automatic every 24 h (the last 10), download and restore.
 - **Updates** from the panel.

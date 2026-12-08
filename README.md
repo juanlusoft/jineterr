@@ -41,7 +41,7 @@ La interfaz está en español y en inglés: se elige sola según el navegador y 
 **Administración**
 - **Usuarios**: el primer arranque crea el administrador; los usuarios normales solo ven y reproducen. Cada uno puede tener límite de streams simultáneos, fecha de caducidad y grupos visibles. Contraseñas con argon2id, sesiones por cookie y token personal para las URL de los reproductores.
 - **Límites**: de streams en total, por usuario y por cuenta de proveedor (más un User-Agent propio por cuenta).
-- **Estadísticas**: quién está viendo qué ahora mismo, historial y canales más vistos.
+- **Estadísticas**: quién está viendo qué ahora mismo (usuario, equipo, IP y reproductor; el contador de streams de arriba lo abre), historial y canales más vistos. A cada equipo se le puede poner nombre.
 - **Webhooks**: avisos a Home Assistant, ntfy, n8n y similares (inicio y fin de reproducción, grabaciones, refrescos, cambio de fuente, versión nueva, accesos fallidos), con firma HMAC opcional.
 - **Copias de seguridad**: manual, automática cada 24 h (las 10 últimas), descarga y restauración.
 - **Actualización** desde el panel.
