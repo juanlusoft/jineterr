@@ -1,7 +1,7 @@
 # jineterr
 
 Servidor IPTV en Rust centrado en canales **DASH con cifrado ClearKey** (`#KODIPROP`), con interfaz web.
-Un solo binario (~10 MB) + ffmpeg. No es un Dispatcharr completo: ver «Qué no hace».
+Un solo binario (~14 MB) + ffmpeg, con los datos en SQLite. Sus límites están en «Qué no hace».
 
 ## Qué hace
 - **Listas M3U** (claves ClearKey en cualquiera de sus formas habituales: `KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive; `license_type` `clearkey` u `org.w3.clearkey`): varias cuentas (URL o texto pegado), refresco automático por horas, lee `#KODIPROP` (clave ClearKey),
@@ -111,7 +111,7 @@ Para canales ClearKey usa tu lista original con los `#KODIPROP`. No hay importad
 Jineterr no incluye canales, listas ni claves. Úsalo solo con contenido al que tengas derecho de acceso.
 
 ## Qué no hace
-VOD/series (Xtream), plugins, comparación con la base de datos de Dispatcharr, DASH sin `SegmentTimeline`,
+VOD/series (Xtream), plugins, DASH sin `SegmentTimeline`,
 DRM que no sea ClearKey de clave única, transcodificación, multiusuario con límites por usuario.
 
 ## Desarrollo

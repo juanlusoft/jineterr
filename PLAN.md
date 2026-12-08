@@ -1,4 +1,4 @@
-# Plan de trabajo (lo que queda de Dispatcharr)
+# Plan de trabajo
 
 Cada fase se prueba antes de pasar a la siguiente. Estado en la lista de tareas.
 
