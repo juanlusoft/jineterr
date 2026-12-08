@@ -34,17 +34,17 @@ Cada fase va en su rama, con tests, y solo se fusiona con la CI en verde.
 
 | Fase | Contenido | Depende de | Tanda | Estado |
 |---|---|---|---|---|
-| H1 | **Proxy para todos los canales**: los que no llevan ClearKey también pasan por el hub (ffmpeg `-c copy`), con conexión compartida, failover, límite de streams, timeshift y grabación. Ajuste para volver a la redirección directa | — | 1 | en curso |
+| H1 | **Proxy para todos los canales**: los que no llevan ClearKey también pasan por el hub (ffmpeg `-c copy`), con conexión compartida, failover, límite de streams, timeshift y grabación. Ajuste para volver a la redirección directa | — | 1 | hecho (v1.2.0) |
 | H2 | **Límite de conexiones por cuenta**: máximo de streams simultáneos por lista; el failover elige una fuente de una cuenta con hueco | H1 | 2 | pendiente |
 | H3 | **Xtream Codes**: salida (`player_api.php`, `get.php`, `/live/u/p/id.ts`) para TiviMate y similares; entrada (cuentas por API). VOD y series, después | H1 | 3 | pendiente |
 | H4 | **Perfiles de stream**: copia directa, transcodificación o comando propio por canal; User-Agent por cuenta | H1 | 2 | pendiente |
-| H5 | **Más DASH**: `$Number$` y plantillas sin `SegmentTimeline` (tanda 1); esquema `cbcs` y varias claves (tanda 3) | — | 1 y 3 | en curso |
+| H5 | **Más DASH**: `$Number$` y plantillas sin `SegmentTimeline` (tanda 1); esquema `cbcs` y varias claves (tanda 3) | — | 1 y 3 | `$Number$` hecho (v1.2.0); `cbcs` pendiente |
 | H6 | **Usuarios**: límite de streams por usuario, grupos visibles por usuario, caducidad de cuentas | H1 | 2 | pendiente |
 | H7 | **Gestión de canales a escala**: reglas al importar (por grupo o nombre), edición en bloque, rangos de numeración, logos | — | 2 | pendiente |
 | H8 | **DVR**: reglas por título o serie, márgenes antes y después, retención automática | H1 | 2 | pendiente |
 | H9 | **Estadísticas**: quién ve qué (usuario, IP, cliente), bitrate, historial de sesiones | H1 | 2 | pendiente |
-| H10 | **API documentada** (tanda 1) y **webhooks** de eventos en lugar de plugins (tanda 3) | — | 1 y 3 | en curso |
-| H11 | **Imagen en GHCR para amd64 y arm64**, binario arm64 para el actualizador, actualización por `docker compose pull` | — | 1 | en curso |
+| H10 | **API documentada** (tanda 1) y **webhooks** de eventos en lugar de plugins (tanda 3) | — | 1 y 3 | API hecha (v1.2.0); webhooks pendiente |
+| H11 | **Imagen en GHCR para amd64 y arm64**, binario arm64 para el actualizador, actualización por `docker compose pull` | — | 1 | hecho (v1.2.0) |
 | H12 | **Robustez**: errores de base de datos como respuestas en vez de pánicos; apagado ordenado con SIGTERM | — | 3 | pendiente |
 | H13 | **Interfaz en varios idiomas** (español e inglés). Va la última: toca toda la interfaz | H1–H9 | 4 | pendiente |
 
