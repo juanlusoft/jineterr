@@ -30,7 +30,7 @@ The interface is available in Spanish and English: it picks one from your browse
 - **Player in the panel**: the "Expand" button stretches it to the whole browser tab while keeping the controls (Esc to go back).
 
 **Guide and recordings**
-- **EPG (XMLTV)**: several sources (`.xml` or `.xml.gz`), automatic refresh, now/next, a 24 h guide per channel and automatic channel matching.
+- **EPG (XMLTV)**: several sources (`.xml` or `.xml.gz`), automatic refresh, now/next, a 24 h guide per channel and automatic channel matching. Programmes already broadcast are kept for 7 days, so they can be picked for catch-up.
 - **Recordings**: scheduled from the guide or with "Record now". They use the shared proxy and are saved as MKV (or TS, selectable in the DVR settings). Download with Range support and playback in the browser.
 - **DVR**: rules that record programmes whose title matches, padding before and after, and retention by days or by number of recordings.
 

@@ -2,7 +2,7 @@
 
 **Español** · [English](API.en.md)
 
-Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.5 del código; la versión en marcha la da `GET /api/status`.
+Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.6 del código; la versión en marcha la da `GET /api/status`.
 
 - **URL base:** `http://HOST:9192` (puerto por defecto 9192; `--port` lo cambia). Con `--hdhr-port N` el servidor escucha además en ese puerto con un conjunto mínimo de rutas (ver [HDHomeRun](#hdhomerun)).
 - **Formato:** JSON, salvo que el endpoint indique otra cosa (HTML, M3U, XMLTV, MPEG-TS, MP4, binarios o texto).
@@ -76,7 +76,7 @@ Interfaz web (HTML embebido en el binario). Acceso: público. Respuesta `text/ht
 Acceso: público.
 
 ```json
-{ "setup_needed": false, "version": "1.3.5" }
+{ "setup_needed": false, "version": "1.3.6" }
 ```
 
 `setup_needed` es `true` mientras no exista ningún usuario.
@@ -475,7 +475,7 @@ Las guías son fuentes XMLTV, en crudo o comprimidas en gzip. Cada canal se enla
 
 ### GET /api/channels/{id}/guide
 
-Programas de un canal entre `back` horas atrás y `hours` horas adelante, desde ahora. Acceso: usuario.
+Programas de un canal entre `back` horas atrás y `hours` horas adelante, desde ahora. Acceso: usuario. Al refrescar una guía se conserva lo ya emitido durante 7 días (las fuentes solo suelen traer de hoy en adelante), así que hacia atrás hay como mucho una semana.
 
 | Parámetro | Tipo | Significado |
 |---|---|---|

@@ -709,7 +709,7 @@ es:{
 "menu.src":"Fuentes del canal",
 "menu.edit":"Editar canal",
 "cg.sub":"Guía de las próximas 24 h",
-"cg.past":" y de las últimas 24",
+"cg.past":" y de los últimos 7 días",
 "cg.none":"Sin datos de guía para este canal. Asigna un ID de guía en Editar canal.",
 "prog.fromstart":"Ver desde el principio",
 "prog.live":"Directo",
@@ -1184,7 +1184,7 @@ en:{
 "menu.src":"Channel sources",
 "menu.edit":"Edit channel",
 "cg.sub":"Guide for the next 24 h",
-"cg.past":" and the last 24",
+"cg.past":" and the last 7 days",
 "cg.none":"No guide data for this channel. Set a guide ID in Edit channel.",
 "prog.fromstart":"Watch from the start",
 "prog.live":"Live",
@@ -1684,9 +1684,10 @@ function chMenu(id){
   ${S.me.admin?menuBtn('srcs','fork',t('menu.src')+(c.extra_sources?` (${c.extra_sources+1})`:''),id)+menuBtn('edit','edit',t('menu.edit'),id):''}`);
 }
 async function chGuide(id){
-  const c=chById(id);const l=await jget(`/api/channels/${id}/guide?hours=24&back=${c.has_catchup?24:0}`);const t=now();
+  const c=chById(id);const l=await jget(`/api/channels/${id}/guide?hours=24&back=${c.has_catchup?168:0}`);const t=now();let day='',cur=false;
   modal(`<h3>${esc(c.name)}</h3><div class="sub3">${th('cg.sub')}${c.has_catchup?th('cg.past'):''}</div>
-  ${l.length?l.map(p=>`<div class="item" style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`).join(''):`<div class="empty">${th('cg.none')}</div>`}`,true);
+  ${l.length?l.map(p=>{const d=fmtD(p.start),h=d!==day?`<div class="sub3" style="margin:14px 0 2px;font-weight:600">${esc(d)}</div>`:'';day=d;const here=!cur&&p.stop>t;if(here)cur=true;return h+`<div class="item" ${here?'id="cg-now"':''} style="${p.stop<t?'opacity:.7':''}"><div class="l"><b>${fmtT(p.start)}–${fmtT(p.stop)} · ${esc(p.title)}</b><small style="white-space:normal">${esc((p.desc||'').slice(0,160))}</small></div><div class="acts">${progActions(c,p,true)}</div></div>`}).join(''):`<div class="empty">${th('cg.none')}</div>`}`,true);
+  $('#cg-now')?.scrollIntoView({block:'center'});
 }
 function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
   const days=c.catchup_days||7,cu=c.has_catchup&&p.start<t-60&&p.start>t-days*86400;

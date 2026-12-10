@@ -652,6 +652,9 @@ pub struct NowNext {
     pub next: Option<crate::epg::Prog>,
 }
 
+/// Cuánto se conserva en la guía un programa ya emitido (segundos).
+pub const EPG_KEEP_PAST: i64 = 7 * 86400;
+
 impl Db {
     pub fn epg_sources(&self) -> Vec<EpgSource> {
         let c = self.conn();
@@ -682,7 +685,7 @@ impl Db {
     pub fn try_delete_epg_source(&self, id: i64) -> DbResult<bool> {
         Ok(self.conn().execute("DELETE FROM epg_sources WHERE id=?", [id])? > 0)
     }
-    /// Sustituye la programación de una fuente; descarta lo que terminó hace más de un día.
+    /// Sustituye la programación de una fuente, conservando lo ya emitido durante `EPG_KEEP_PAST` (ver `try_replace_epg`).
     pub fn replace_programmes(&self, source: i64, progs: &[crate::epg::Prog]) -> usize {
         self.replace_epg(source, progs, &[])
     }
@@ -691,10 +694,29 @@ impl Db {
     pub fn replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> usize {
         self.try_replace_epg(source, progs, channels).expect("no se pudo guardar la guía")
     }
+    /// Las guías solo traen de hoy en adelante: lo ya emitido se conserva `EPG_KEEP_PAST` para poder elegirlo en
+    /// el catch-up. De cada canal que trae la guía nueva se sustituye todo lo que acaba después de su primer
+    /// programa; de los que ya no trae, se quita solo lo que aún no había terminado.
     pub fn try_replace_epg(&self, source: i64, progs: &[crate::epg::Prog], channels: &[crate::epg::EpgChannel]) -> DbResult<usize> {
         let mut c = self.conn();
         let tx = c.transaction()?;
-        tx.execute("DELETE FROM programmes WHERE source_id=?", [source])?;
+        let at = now();
+        let keep_after = at - EPG_KEEP_PAST;
+        let mut first: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+        for p in progs.iter().filter(|p| p.stop > keep_after) {
+            first.entry(p.channel.as_str()).and_modify(|m| *m = (*m).min(p.start)).or_insert(p.start);
+        }
+        tx.execute("DELETE FROM programmes WHERE source_id=? AND stop<=?", params![source, keep_after])?;
+        let old: Vec<String> = {
+            let mut st = tx.prepare("SELECT DISTINCT channel FROM programmes WHERE source_id=?")?;
+            st.query_map([source], |r| r.get(0))?.flatten().collect()
+        };
+        {
+            let mut st = tx.prepare("DELETE FROM programmes WHERE source_id=? AND channel=? AND stop>?")?;
+            for ch in &old {
+                st.execute(params![source, ch, first.get(ch.as_str()).copied().unwrap_or(at)])?;
+            }
+        }
         tx.execute("DELETE FROM epg_channels WHERE source_id=?", [source])?;
         {
             let mut st = tx.prepare("INSERT INTO epg_channels(source_id,id,name) VALUES(?,?,?)")?;
@@ -705,7 +727,6 @@ impl Db {
                 }
             }
         }
-        let keep_after = now() - 86400;
         let mut n = 0;
         {
             let mut st = tx.prepare("INSERT INTO programmes(source_id,channel,start,stop,title,desc) VALUES(?,?,?,?,?,?)")?;
@@ -1281,6 +1302,33 @@ mod tests {
         let c = db.channel(id).unwrap();
         assert_eq!((c.name.as_str(), c.number, c.enabled), ("Mi Uno", Some(7), false));
     }
+    /// Un refresco conserva lo ya emitido (la guía nueva solo trae de hoy en adelante) durante una semana.
+    #[test]
+    fn epg_refresh_keeps_a_week_of_past_programmes() {
+        use crate::epg::Prog;
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let src = db.add_epg_source("E", None, 0);
+        let other = db.add_epg_source("Otra", None, 0);
+        let t = now();
+        let p = |c: &str, s: i64, e: i64, n: &str| Prog { channel: c.into(), start: t + s, stop: t + e, title: n.into(), desc: String::new() };
+        let titles = |c: &str| -> Vec<String> { db.programmes_for(c, t - 30 * 86400, t + 30 * 86400).into_iter().map(|x| x.title).collect() };
+        db.replace_programmes(other, &[p("a.es", -7200, -3600, "de otra fuente")]);
+        db.replace_programmes(src, &[p("a.es", -86400, -82800, "ayer"), p("a.es", -3600, 600, "ahora viejo"), p("a.es", 600, 1200, "luego viejo"), p("b.es", -86400, -82800, "b ayer"), p("b.es", 3600, 7200, "b futuro")]);
+        // La guía nueva empieza hoy, cambia lo que estaba en curso y ya no trae b.es.
+        let n = db.replace_programmes(src, &[p("a.es", -1800, 900, "ahora"), p("a.es", 900, 1800, "luego"), p("c.es", 0, 600, "nuevo")]);
+        assert_eq!(n, 3);
+        assert_eq!(titles("a.es"), ["ayer", "de otra fuente", "ahora", "luego"], "lo pasado se queda; lo que pisa la guía nueva se sustituye");
+        assert_eq!(titles("b.es"), ["b ayer"], "de un canal que desaparece solo se quita lo no emitido");
+        assert_eq!(titles("c.es"), ["nuevo"]);
+        // Repetir el mismo refresco no duplica nada.
+        db.replace_programmes(src, &[p("a.es", -1800, 900, "ahora"), p("a.es", 900, 1800, "luego"), p("c.es", 0, 600, "nuevo")]);
+        assert_eq!(titles("a.es").len(), 4);
+        // Pasada la semana, lo antiguo se va con el siguiente refresco.
+        db.conn().execute("UPDATE programmes SET start=start-?1, stop=stop-?1 WHERE title IN ('ayer','b ayer')", [EPG_KEEP_PAST]).unwrap();
+        db.replace_programmes(src, &[p("a.es", -1800, 900, "ahora")]);
+        assert_eq!(titles("a.es"), ["de otra fuente", "ahora"]);
+        assert!(titles("b.es").is_empty());
+    }
     #[test]
     fn epg_now_next() {
         use crate::epg::Prog;
@@ -1288,7 +1336,7 @@ mod tests {
         let src = db.add_epg_source("E", None, 0);
         let t = now();
         let p = |s: i64, e: i64, n: &str| Prog { channel: "a.es".into(), start: t + s, stop: t + e, title: n.into(), desc: String::new() };
-        let n = db.replace_programmes(src, &[p(-3600, -60, "pasado"), p(-60, 600, "ahora"), p(600, 1200, "luego"), p(1200, 1800, "mas tarde"), p(-3 * 86400, -2 * 86400, "viejo")]);
+        let n = db.replace_programmes(src, &[p(-3600, -60, "pasado"), p(-60, 600, "ahora"), p(600, 1200, "luego"), p(1200, 1800, "mas tarde"), p(-9 * 86400, -8 * 86400, "viejo")]);
         assert_eq!(n, 4);
         let m = db.now_next(t);
         let nn = &m["a.es"];

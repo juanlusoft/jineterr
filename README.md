@@ -30,7 +30,7 @@ La interfaz está en español y en inglés: se elige sola según el navegador y 
 - **Reproductor en el panel**: el botón «Ampliar» lo extiende a toda la pestaña del navegador sin perder los controles (Esc para volver).
 
 **Guía y grabaciones**
-- **EPG (XMLTV)**: varias fuentes (`.xml` o `.xml.gz`), refresco automático, «ahora/luego», guía de 24 h por canal y emparejado automático de canales.
+- **EPG (XMLTV)**: varias fuentes (`.xml` o `.xml.gz`), refresco automático, «ahora/luego», guía de 24 h por canal y emparejado automático de canales. Los programas ya emitidos se conservan 7 días, para poder elegirlos en el catch-up.
 - **Grabaciones**: programadas desde la guía o con «Grabar ahora». Usan el proxy compartido y se guardan en MKV (o en TS, a elegir en los ajustes del DVR). Descarga con Range y reproducción en el navegador.
 - **DVR**: reglas que graban solas los programas cuyo título coincide, márgenes antes y después, y retención por días o por número de grabaciones.
 
