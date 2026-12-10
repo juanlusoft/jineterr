@@ -27,6 +27,7 @@ The interface is available in Spanish and English: it picks one from your browse
 - **Stream profiles** per channel: copy as is, re-encode only the audio to AAC, or re-encode everything.
 - **Timeshift** (optional, `--timeshift-minutes N`): go back in a channel; only what was broadcast since someone opened it is available.
 - **Catch-up** (if your playlist has `catchup-source`): watch past programmes from the guide, with ±1/±10 min jumps and a slider. It is served by the provider; nothing is stored on your machine.
+- **Player in the panel**: the "Expand" button stretches it to the whole browser tab while keeping the controls (Esc to go back).
 
 **Guide and recordings**
 - **EPG (XMLTV)**: several sources (`.xml` or `.xml.gz`), automatic refresh, now/next, a 24 h guide per channel and automatic channel matching.

@@ -27,6 +27,7 @@ La interfaz está en español y en inglés: se elige sola según el navegador y 
 - **Perfiles de stream** por canal: copiar tal cual, recodificar solo el audio a AAC o recodificar todo.
 - **Timeshift** (opcional, `--timeshift-minutes N`): volver atrás en un canal; solo hay lo emitido desde que alguien lo abrió.
 - **Catch-up** (si tu lista trae `catchup-source`): ver programas ya emitidos desde la guía, con saltos de ±1/±10 min y deslizador. Lo sirve el operador; no se guarda nada en tu equipo.
+- **Reproductor en el panel**: el botón «Ampliar» lo extiende a toda la pestaña del navegador sin perder los controles (Esc para volver).
 
 **Guía y grabaciones**
 - **EPG (XMLTV)**: varias fuentes (`.xml` o `.xml.gz`), refresco automático, «ahora/luego», guía de 24 h por canal y emparejado automático de canales.

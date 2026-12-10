@@ -108,6 +108,9 @@ label.f{display:block;color:var(--mu);font-size:12.5px;margin:12px 0 5px}
 .player.on .screen video{display:block}
 .screen .ph{color:#ffffff66;text-align:center;font-size:13px;padding:20px}
 .player.on .ph{display:none}
+body.wide{overflow:hidden}
+body.wide .player{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;border:0;border-radius:0}
+body.wide .player .screen{flex:1;min-height:0;aspect-ratio:auto}
 .screen .badge{position:absolute;top:12px;left:12px;display:flex;gap:6px;z-index:2;pointer-events:none}
 .screen .badge span{background:#000a;border:1px solid #ffffff22;padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:600}
 .screen .badge .l{color:#ff8a95}
@@ -264,6 +267,7 @@ select.in{appearance:auto}
 <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3M14 9l2 2"/></symbol>
 <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></symbol>
+<symbol id="i-max" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </defs></svg>
 
@@ -410,6 +414,8 @@ es:{
 "ch.viewers":"espectadores",
 "ch.more":"Más opciones",
 "btn.stop":"Parar",
+"btn.wide":"Ampliar",
+"btn.shrink":"Reducir",
 "btn.watch":"Ver",
 "btn.record":"Grabar",
 "btn.sources":"Fuentes",
@@ -879,6 +885,8 @@ en:{
 "ch.viewers":"viewers",
 "ch.more":"More options",
 "btn.stop":"Stop",
+"btn.wide":"Expand",
+"btn.shrink":"Shrink",
 "btn.watch":"Watch",
 "btn.record":"Record",
 "btn.sources":"Sources",
@@ -1388,6 +1396,7 @@ async function init(){
 const VIEWS=['canales','guia','grab','ajustes'];
 function route(){const [v,sub]=location.hash.slice(1).split('/');go(VIEWS.includes(v)?v:'canales',sub,true)}
 function go(v,sub,fromHash){
+  if(v!=='canales')setWide(false);
   S.view=v;if(sub)S.sub=sub;
   if(!fromHash)history.replaceState(null,'','#'+v+(v==='ajustes'?'/'+S.sub:''));
   $$('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));$$('[data-v]').forEach(e=>e.classList.toggle('on',e.dataset.v===v));
@@ -1448,14 +1457,17 @@ function renderDock(){
   if(cu){$('#cur').max=Math.max(10,p.stop-p.start-40);$('#cur').value=p.offset;cuLabel()}
   const b=[`<button class="btn bad" data-act="stop">${ic('stop')}${t('btn.stop')}</button>`];
   if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}${t('btn.record')}</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}${t('nav.guide')}</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}${t('btn.sources')}</button>`)}
+  b.push(`<button class="btn" data-act="wide">${ic('max')}${t(isWide()?'btn.shrink':'btn.wide')}</button>`);
   $('#pctl').innerHTML=b.join('');$('#pctl').hidden=false;
 }
+const isWide=()=>document.body.classList.contains('wide');
+function setWide(on){document.body.classList.toggle('wide',!!on);if(S.play)renderDock()}
 function startPlay(o){
   if(S.view!=='canales')go('canales');
   const v=$('#v');o.err=null;S.play=o;v.src=o.src;v.play().catch(()=>{});renderList();renderDock();
   if(innerWidth<=980)$('#dock').scrollIntoView({block:'start',behavior:'smooth'});
 }
-function stopPlay(){const v=$('#v');v.pause();v.removeAttribute('src');v.load();S.play=null;renderList();renderDock()}
+function stopPlay(){const v=$('#v');v.pause();v.removeAttribute('src');v.load();S.play=null;setWide(false);renderList();renderDock()}
 $('#v').addEventListener('error',async()=>{const src=$('#v').getAttribute('src');if(!src||!S.play)return;const c=new AbortController();try{const r=await fetch(src,{signal:c.signal});S.play.err=r.ok?tx('err.play'):((await r.text())||tx('err.http',{s:r.status})).slice(0,220);renderDock()}catch{}c.abort()});
 const cuPos=()=>S.play?.kind==='catch'?S.play.offset+($('#v').currentTime||0):0;
 function cuLabel(){const p=S.play;if(p?.kind==='catch')$('#cut').textContent=mmss(cuPos())+' / '+mmss(p.stop-p.start)}
@@ -1759,6 +1771,7 @@ swflip:(d,t)=>t.classList.toggle('on'),
 play:(d)=>{mclose();startPlay({kind:'live',id:+d.id,src:`/play/${d.id}`})},
 mplay:(d)=>A.play(d),
 stop:()=>stopPlay(),
+wide:()=>setWide(!isWide()),
 chmenu:(d)=>chMenu(+d.id),
 chguide:safe(async(d)=>chGuide(+d.id)),
 prog:(d)=>progModal(+d.id,+d.start,+d.stop),
@@ -1884,6 +1897,7 @@ document.addEventListener('change',async e=>{
 $('#q').addEventListener('input',e=>{S.q=e.target.value;if(S.view==='canales')renderList();else if(S.view==='guia')renderGuia()});
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&$('#modal').classList.contains('on'))mclose(false);
+  else if(e.key==='Escape'&&isWide())setWide(false);
   if(e.key==='/'&&!/input|textarea|select/i.test(document.activeElement?.tagName||'')&&!$('#modal').classList.contains('on')){e.preventDefault();$('#q').focus()}
   if(e.key==='Enter'&&$('#modal').classList.contains('on')&&['mn','mt'].includes(document.activeElement?.id)){A.mok()}
 });
