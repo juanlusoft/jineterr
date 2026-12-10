@@ -167,6 +167,22 @@ impl Db {
         Ok(c.last_insert_rowid())
     }
 
+    /// Alta de una descarga de catch-up: nace ya «recording» (el programa ya se emitió, así que el planificador
+    /// no debe tocarla) y con el archivo asignado. `stem` es la parte del nombre de archivo tras el id.
+    pub fn try_add_catchup_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64, at: i64, stem: &str) -> crate::db::DbResult<Recording> {
+        let id = {
+            let c = self.conn();
+            c.execute(
+                "INSERT INTO recordings(channel_id,channel_name,title,start,stop,prog_start,status,catchup_at) VALUES(?,?,?,?,?,?,'recording',?)",
+                params![ch.id, ch.name, title, start, stop, start, at],
+            )?;
+            let id = c.last_insert_rowid();
+            c.execute("UPDATE recordings SET file=? WHERE id=?", params![format!("{id}-{stem}.ts"), id])?;
+            id
+        };
+        Ok(self.recording(id).expect("la grabación recién creada existe"))
+    }
+
     pub fn rec_rules(&self) -> Vec<RecRule> {
         let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {RR_COLS} FROM rec_rules ORDER BY id")).unwrap();
@@ -303,14 +319,15 @@ fn is_finished(status: &str) -> bool {
     matches!(status, "done" | "stopped")
 }
 
-/// Qué grabaciones terminadas se borran: las que superan la retención global (días desde que acabaron) y,
+/// Qué grabaciones terminadas se borran: las que superan la retención global (días desde que acabaron o,
+/// en una descarga de catch-up, desde que se pidió) y,
 /// por regla (`keep`: id → cuántas conservar), las más antiguas más allá de ese número.
 /// Nunca elige una grabación programada o en curso.
 pub fn select_retention(recs: &[Recording], keep: &HashMap<i64, i64>, days: i64, at: i64) -> Vec<i64> {
     let mut out: BTreeSet<i64> = BTreeSet::new();
     let fin: Vec<&Recording> = recs.iter().filter(|r| is_finished(&r.status)).collect();
     if days > 0 {
-        out.extend(fin.iter().filter(|r| r.stop < at - days * 86400).map(|r| r.id));
+        out.extend(fin.iter().filter(|r| r.catchup_at.unwrap_or(r.stop).max(r.stop) < at - days * 86400).map(|r| r.id));
     }
     let mut by_rule: HashMap<i64, Vec<&Recording>> = HashMap::new();
     for r in &fin {
@@ -471,7 +488,7 @@ mod tests {
     }
 
     fn rec(id: i64, status: &str, start: i64, stop: i64, rule: Option<i64>) -> Recording {
-        Recording { id, channel_id: 1, channel_name: "c".into(), title: "t".into(), start, stop, status: status.into(), file: None, size: 0, error: None, rule_id: rule, prog_start: None, pad_before: None, pad_after: None }
+        Recording { id, channel_id: 1, channel_name: "c".into(), title: "t".into(), start, stop, status: status.into(), file: None, size: 0, error: None, rule_id: rule, prog_start: None, pad_before: None, pad_after: None, catchup_at: None }
     }
 
     #[test]

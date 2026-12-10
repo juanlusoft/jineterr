@@ -813,6 +813,10 @@ es:{
 "tsh.sub":"Máximo {max}. Solo hay lo emitido desde que alguien abrió el canal.",
 "rec.q":"¿Cuántos minutos grabar desde ahora?",
 "rec.scheduled":"Grabación programada",
+"rec.fetching":"Descargando el programa: lo tendrás en Grabaciones",
+"rec.fromcatch":"descargada del catch-up",
+"prog.fetch":"Descargar",
+"prog.fetch.title":"Guardar este programa ya emitido en Grabaciones (lo sirve el catch-up del operador)",
 "rec.scheduled2":"Grabación programada (con los márgenes de Grabaciones)",
 "rec.delq":"¿Borrar la grabación y su archivo?",
 "bulk.max":"Máximo 5000 canales por operación: quita algunos de la selección.",
@@ -1284,6 +1288,10 @@ en:{
 "tsh.sub":"Maximum {max}. Only what has aired since someone opened the channel is available.",
 "rec.q":"How many minutes to record from now?",
 "rec.scheduled":"Recording scheduled",
+"rec.fetching":"Downloading the programme: it will be in Recordings",
+"rec.fromcatch":"downloaded from catch-up",
+"prog.fetch":"Download",
+"prog.fetch.title":"Save this past programme to Recordings (served by the provider's catch-up)",
 "rec.scheduled2":"Recording scheduled (with the margins from Recordings)",
 "rec.delq":"Delete the recording and its file?",
 "bulk.max":"Maximum 5000 channels per operation: remove some from the selection.",
@@ -1456,7 +1464,7 @@ function renderDock(){
   const cu=p.kind==='catch';$('#seek').hidden=!cu;
   if(cu){$('#cur').max=Math.max(10,p.stop-p.start-40);$('#cur').value=p.offset;cuLabel()}
   const b=[`<button class="btn bad" data-act="stop">${ic('stop')}${t('btn.stop')}</button>`];
-  if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}${t('btn.record')}</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}${t('nav.guide')}</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}${t('btn.sources')}</button>`)}
+  if(p.id&&chById(p.id)){if(S.me.admin&&p.kind==='live')b.push(`<button class="btn" data-act="rec" data-id="${p.id}">${ic('rec')}${t('btn.record')}</button>`);if(S.me.admin&&p.kind==='catch'&&p.stop<now()-30)b.push(`<button class="btn" data-act="pdl" data-id="${p.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title||'')}" title="${ta('prog.fetch.title')}">${ic('disk')}${th('prog.fetch')}</button>`);b.push(`<button class="btn" data-act="chguide" data-id="${p.id}">${ic('cal')}${t('nav.guide')}</button>`);if(S.me.admin)b.push(`<button class="btn" data-act="srcs" data-id="${p.id}">${ic('fork')}${t('btn.sources')}</button>`)}
   b.push(`<button class="btn" data-act="wide">${ic('max')}${t(isWide()?'btn.shrink':'btn.wide')}</button>`);
   $('#pctl').innerHTML=b.join('');$('#pctl').hidden=false;
 }
@@ -1503,8 +1511,8 @@ async function renderGuia(){
 const RS={scheduled:'rs.scheduled',recording:'rs.recording',done:'rs.done',failed:'rs.failed',missed:'rs.missed',stopped:'rs.stopped'};
 function renderRecs(){renderRecList();if(S.me.admin)renderDvr()}
 function renderRecList(){
-  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]?t(RS[r.status]):esc(r.status)}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.rule_id?' · '+t('rec.byrule'):''}${r.error?' · '+esc(r.error):''}</small></div>
-  <div class="acts">${r.file&&r.size?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">${t('btn.download')}</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">${t('btn.delete')}</span></button>`:''}</div></div>`).join(''):`<div class="empty">${t('rec.none')}</div>`;
+  $('#recs').innerHTML=S.recs.length?S.recs.map(r=>`<div class="rec"><div style="min-width:0"><b>${esc(r.title)}<span class="rs ${r.status}">${RS[r.status]?t(RS[r.status]):esc(r.status)}</span></b><small>${esc(r.channel_name)} · ${fmtDT(r.start)} → ${fmtT(r.stop)}${r.size?' · '+fmtB(r.size):''}${r.rule_id?' · '+t('rec.byrule'):''}${r.catchup_at?' · '+t('rec.fromcatch'):''}${r.error?' · '+esc(r.error):''}</small></div>
+  <div class="acts">${r.file&&r.size&&r.status!=='recording'?`<button class="btn sm" data-act="rplay" data-id="${r.id}">${ic('play')}<span class="lbl">${th('btn.watch')}</span></button><a class="btn sm" href="/recordings/${r.id}/file" download>${ic('disk')}<span class="lbl">${t('btn.download')}</span></a>`:''}${S.me.admin?`${r.status==='recording'?`<button class="btn sm" data-act="rstop" data-id="${r.id}">${ic('stop')}<span class="lbl">${th('btn.stop')}</span></button>`:''}<button class="btn sm bad" data-act="rdel" data-id="${r.id}">${ic('trash')}<span class="lbl">${t('btn.delete')}</span></button>`:''}</div></div>`).join(''):`<div class="empty">${t('rec.none')}</div>`;
 }
 
 /* ---------------- ajustes ---------------- */
@@ -1684,6 +1692,7 @@ function progActions(c,p,small){const t=now(),b=[],k=small?'btn sm':'btn';
   const days=c.catchup_days||7,cu=c.has_catchup&&p.start<t-60&&p.start>t-days*86400;
   const at=`data-id="${c.id}" data-start="${p.start}" data-stop="${p.stop}" data-t="${esc(p.title)}"`;
   if(cu)b.push(`<button class="${k}${small?'':' pri'}" data-act="pcu" ${at}>${ic('back')}${small?th('btn.watch'):th('prog.fromstart')}</button>`);
+  if(cu&&S.me.admin&&p.stop<t-30)b.push(`<button class="${k}" data-act="pdl" ${at} title="${ta('prog.fetch.title')}">${ic('disk')}${th('prog.fetch')}</button>`);
   if(p.start<=t&&p.stop>t)b.push(`<button class="${k}" data-act="mplay" data-id="${c.id}">${ic('play')}${small?th('prog.live'):th('menu.live')}</button>`);
   if(S.me.admin&&p.stop>t)b.push(`<button class="${k}" data-act="prec" ${at}>${ic('rec')}${small?'':th('btn.record')}</button><button class="${k}" data-act="pser" ${at} title="${ta('prog.serie.title')}">${ic('rec')}${small?th('prog.serie'):th('prog.recserie')}</button>`);
   return b.join('')}
@@ -1782,6 +1791,7 @@ gnow:()=>{S.gFrom=gAlign();renderGuia()},
 tsh:safe(async(d)=>{const max=S.me.timeshift_minutes;const m=await askNum(tx('tsh.q'),Math.min(5,max),{sub:tx('tsh.sub',{max})});if(m>0)startPlay({kind:'back',id:+d.id,min:m,src:`/timeshift/${d.id}/play?back=${Math.round(Math.min(m,max)*60)}`})}),
 rec:safe(async(d)=>{const m=await askNum(tx('rec.q'),30);if(m>0){const t=now();await jpost('/api/recordings',{channel_id:+d.id,start:t,stop:t+m*60,title:''});toast(tx('rec.scheduled'),'ok');await loadRecs();render()}}),
 mrec:(d)=>A.rec(d),
+pdl:safe(async(d)=>{mclose();await jpost('/api/recordings/catchup',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t});toast(tx('rec.fetching'),'ok');await loadRecs();render()}),
 prec:safe(async(d)=>{mclose();await jpost('/api/recordings',{channel_id:+d.id,start:+d.start,stop:+d.stop,title:d.t,guide:true});toast(tx('rec.scheduled2'),'ok');await loadRecs();render()}),
 rplay:(d)=>{const r=S.recs.find(x=>x.id==d.id);if(r)startPlay({kind:'rec',id:0,title:r.title,src:`/recordings/${r.id}/play`})},
 rstop:safe(async(d)=>{await jpost(`/api/recordings/${d.id}/stop`);await loadRecs();render()}),

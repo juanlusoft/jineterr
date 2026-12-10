@@ -1071,7 +1071,17 @@ fn rec_ok(a: &App, u: &User, r: &jineterr::db::Recording) -> bool {
 }
 
 async fn recordings(State(a): State<App>, Extension(u): Extension<User>) -> Json<Vec<jineterr::db::Recording>> {
-    Json(a.db.recordings().into_iter().filter(|r| rec_ok(&a, &u, r)).collect())
+    Json(a.db.recordings().into_iter().filter(|r| rec_ok(&a, &u, r)).map(|r| with_live_size(&a, r)).collect())
+}
+
+/// Mientras graba, `size` todavía no está guardado: se da lo que ocupa el archivo en ese momento.
+fn with_live_size(a: &App, mut r: jineterr::db::Recording) -> jineterr::db::Recording {
+    if r.status == "recording" {
+        if let Some(f) = &r.file {
+            r.size = std::fs::metadata(a.rec.dir.join(f)).map(|m| m.len() as i64).unwrap_or(0);
+        }
+    }
+    r
 }
 
 #[derive(Deserialize)]
@@ -1109,6 +1119,39 @@ async fn add_recording(State(a): State<App>, Extension(u): Extension<User>, Json
     let title = b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| ch.name.clone());
     let meta = jineterr::dvr::RecMeta { prog_start, rule_id: None, pad_before: b.pad_before, pad_after: b.pad_after };
     Ok(Json(serde_json::json!({ "id": a.db.try_add_recording_meta(&ch, &title, start, stop, &meta).map_err(dbe)? })))
+}
+
+#[derive(Deserialize)]
+struct CatchRec {
+    channel_id: i64,
+    start: i64,
+    stop: i64,
+    title: Option<String>,
+}
+
+/// Descarga a «Grabaciones» un programa ya emitido, pidiéndoselo al catch-up del operador.
+async fn add_catchup_recording(State(a): State<App>, Extension(u): Extension<User>, Json(b): Json<CatchRec>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&u)?;
+    let bad = |e: &str| (StatusCode::BAD_REQUEST, e.to_string());
+    let ch = a.db.channel(b.channel_id).ok_or((StatusCode::NOT_FOUND, "canal no encontrado".into()))?;
+    let tpl = ch.catchup_source.clone().ok_or(bad("este canal no tiene catch-up"))?;
+    if b.stop > now() - 30 {
+        return Err(bad("el programa todavía no ha terminado"));
+    }
+    let (start, end) = jineterr::catchup::check_range(b.start, b.stop, now(), ch.catchup_days).map_err(|e| bad(&e))?;
+    if a.db.recordings().iter().any(|r| r.status == "recording" && r.catchup_at.is_some() && r.channel_id == ch.id && r.start == start) {
+        return Err((StatusCode::CONFLICT, "ese programa ya se está descargando".into()));
+    }
+    let slot = a.hub.acquire_extra().await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let opts = stream::Opts { user_agent: a.db.account(ch.account_id).and_then(|x| x.user_agent), profile: ch.profile };
+    let title = b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| ch.name.clone());
+    let r = a.db.try_add_catchup_recording(&ch, &title, start, end, now(), &jineterr::recorder::slug(&ch.name)).map_err(dbe)?;
+    let id = r.id;
+    if !a.rec.fetch(a.db.clone(), r, jineterr::catchup::build_url(&tpl, start, end), ch.key.clone(), opts, slot) {
+        let _ = a.db.try_finish_recording(id, "failed", None, 0, Some("interrumpida por el apagado del servidor"));
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "el servidor se está apagando".into()));
+    }
+    Ok(Json(serde_json::json!({ "id": id })))
 }
 
 async fn stop_recording(State(a): State<App>, Extension(u): Extension<User>, Path(id): Path<i64>) -> Result<StatusCode, ApiErr> {
@@ -1840,6 +1883,7 @@ async fn main() {
         .route("/timeshift/{id}", get(timeshift_ts))
         .route("/timeshift/{id}/play", get(timeshift_play))
         .route("/api/recordings", get(recordings).post(add_recording))
+        .route("/api/recordings/catchup", post(add_catchup_recording))
         .route("/api/recordings/{id}", axum::routing::delete(delete_recording))
         .route("/api/recordings/{id}/stop", post(stop_recording))
         .route("/recordings/{id}/file", get(rec_file))
@@ -2065,6 +2109,20 @@ mod user_limit_tests {
         let u = user(false, &["Cine"]);
         assert!(rec_ok(&a, &u, &r_cine) && !rec_ok(&a, &u, &r_dep));
         assert!(rec_ok(&a, &user(false, &[]), &r_dep) && rec_ok(&a, &user(true, &["Cine"]), &r_dep));
+    }
+
+    #[test]
+    fn recording_in_progress_reports_the_size_on_disk() {
+        let (a, _d) = app();
+        let acc = a.db.add_account("A", None, 0);
+        a.db.sync_account(acc, &parse_m3u("#EXTM3U\n#EXTINF:-1,Uno\nhttp://x/1\n"));
+        let t = now();
+        let r = a.db.try_add_catchup_recording(&a.db.channels()[0], "x", t - 7200, t - 3600, t, "Uno").unwrap();
+        assert_eq!(with_live_size(&a, r.clone()).size, 0, "aún sin archivo");
+        std::fs::write(a.rec.dir.join(r.file.as_deref().unwrap()), [0u8; 4096]).unwrap();
+        assert_eq!(with_live_size(&a, r.clone()).size, 4096);
+        a.db.finish_recording(r.id, "done", None, 77, None);
+        assert_eq!(with_live_size(&a, a.db.recording(r.id).unwrap()).size, 77, "terminada: lo guardado");
     }
 
     #[test]

@@ -32,6 +32,8 @@ impl Track {
 pub struct Streams {
     pub video: Track,
     pub audio: Track,
+    /// `type="dynamic"`: directo, el MPD va cambiando. Si no, es un tramo cerrado (catch-up) que se acaba.
+    pub dynamic: bool,
 }
 
 /// Une una ruta relativa con el directorio base (acepta absolutas y `/ruta`).
@@ -452,7 +454,7 @@ pub fn parse_mpd_at(xml: &str, final_url: &str, now: f64) -> Result<Streams> {
         if ct == "video" { video = Some(t) } else { audio = Some(t) }
     }
     match (video, audio) {
-        (Some(video), Some(audio)) => Ok(Streams { video, audio }),
+        (Some(video), Some(audio)) => Ok(Streams { video, audio, dynamic }),
         _ => Err("MPD sin pista de vídeo o de audio utilizable".into()),
     }
 }
@@ -591,6 +593,7 @@ mod tests {
         let tpl = dur(r#"duration="6" startNumber="0""#);
         let s = parse_mpd_at(&mk(r#"type="static" mediaPresentationDuration="PT20S""#, &tpl), URL, AST).unwrap();
         assert_eq!(ids(&s.video), vec![0, 1, 2, 3]);
+        assert!(!s.dynamic && parse_mpd_at(&mk(LIVE, &tpl), URL, AST + 100.0).unwrap().dynamic);
         assert_eq!(segment_url(&s.video, 3), "http://h/p/v1-3.m4s?x=1");
         // sin type = estático; duración al estilo P0Y0M0DT...
         let s = parse_mpd_at(&mk(r#"mediaPresentationDuration="P0Y0M0DT0H0M12.000S""#, &tpl), URL, AST).unwrap();

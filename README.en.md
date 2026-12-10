@@ -26,7 +26,7 @@ The interface is available in Spanish and English: it picks one from your browse
   - Keys are accepted in their usual forms, one or several: `KID:KEY,KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, inputstream.adaptive JSON in hex or base64url, and Kodi 21 `drm_legacy`/`drm`.
 - **Stream profiles** per channel: copy as is, re-encode only the audio to AAC, or re-encode everything.
 - **Timeshift** (optional, `--timeshift-minutes N`): go back in a channel; only what was broadcast since someone opened it is available.
-- **Catch-up** (if your playlist has `catchup-source`): watch past programmes from the guide, with ±1/±10 min jumps and a slider. It is served by the provider; nothing is stored on your machine.
+- **Catch-up** (if your playlist has `catchup-source`): watch past programmes from the guide, with ±1/±10 min jumps and a slider. It is served by the provider; nothing is stored on your machine unless you press "Download": the past programme is then saved to Recordings like any other recording.
 - **Player in the panel**: the "Expand" button stretches it to the whole browser tab while keeping the controls (Esc to go back).
 
 **Guide and recordings**

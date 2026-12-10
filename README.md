@@ -26,7 +26,7 @@ La interfaz está en español y en inglés: se elige sola según el navegador y 
   - Acepta las claves en sus formas habituales, una o varias: `KID:KEY,KID:KEY`, `{KID:KEY}`, `{"KID":"KEY"}`, JSON de inputstream.adaptive en hexadecimal o base64url, y `drm_legacy`/`drm` de Kodi 21.
 - **Perfiles de stream** por canal: copiar tal cual, recodificar solo el audio a AAC o recodificar todo.
 - **Timeshift** (opcional, `--timeshift-minutes N`): volver atrás en un canal; solo hay lo emitido desde que alguien lo abrió.
-- **Catch-up** (si tu lista trae `catchup-source`): ver programas ya emitidos desde la guía, con saltos de ±1/±10 min y deslizador. Lo sirve el operador; no se guarda nada en tu equipo.
+- **Catch-up** (si tu lista trae `catchup-source`): ver programas ya emitidos desde la guía, con saltos de ±1/±10 min y deslizador. Lo sirve el operador; no se guarda nada en tu equipo, salvo que pulses «Descargar»: entonces el programa pasado se baja a Grabaciones como una grabación más.
 - **Reproductor en el panel**: el botón «Ampliar» lo extiende a toda la pestaña del navegador sin perder los controles (Esc para volver).
 
 **Guía y grabaciones**

@@ -193,6 +193,10 @@ async fn feed(src: Source, video: bool, fifo: String, stop: CancellationToken, n
     while !stop.is_cancelled() {
         let tr = src.track(video);
         let Some(t) = tr.next_after(last) else {
+            // Un tramo cerrado (catch-up) no trae más: se suelta el FIFO para que ffmpeg vea el final y termine.
+            if !src.cur.lock().unwrap().dynamic {
+                return;
+            }
             tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(Duration::from_millis(300)) => {} }
             // en directo el MPD cambia: se vuelve a leer
             src.refresh_if_stale(Duration::from_millis(1000)).await;

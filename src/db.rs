@@ -245,7 +245,7 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
         }
     }
     // H7/H8: logo de la lista (para poder quitar el logo manual) y datos de las grabaciones automáticas.
-    for (tbl, col, ty) in [("channels", "src_logo", "TEXT"), ("recordings", "rule_id", "INTEGER"), ("recordings", "prog_start", "INTEGER"), ("recordings", "pad_before", "INTEGER"), ("recordings", "pad_after", "INTEGER")] {
+    for (tbl, col, ty) in [("channels", "src_logo", "TEXT"), ("recordings", "rule_id", "INTEGER"), ("recordings", "prog_start", "INTEGER"), ("recordings", "pad_before", "INTEGER"), ("recordings", "pad_after", "INTEGER"), ("recordings", "catchup_at", "INTEGER")] {
         let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", [tbl, col], |r| r.get::<_, i64>(0))? > 0;
         if !has {
             c.execute(&format!("ALTER TABLE {tbl} ADD COLUMN {col} {ty}"), [])?;
@@ -779,12 +779,14 @@ pub struct Recording {
     pub prog_start: Option<i64>,
     pub pad_before: Option<i64>,
     pub pad_after: Option<i64>,
+    /// Solo en las descargas de catch-up: cuándo se pidió (`start` y `stop` son los del programa, ya emitido).
+    pub catchup_at: Option<i64>,
 }
 
 fn rrow(r: &rusqlite::Row) -> rusqlite::Result<Recording> {
-    Ok(Recording { id: r.get(0)?, channel_id: r.get(1)?, channel_name: r.get(2)?, title: r.get(3)?, start: r.get(4)?, stop: r.get(5)?, status: r.get(6)?, file: r.get(7)?, size: r.get(8)?, error: r.get(9)?, rule_id: r.get(10)?, prog_start: r.get(11)?, pad_before: r.get(12)?, pad_after: r.get(13)? })
+    Ok(Recording { id: r.get(0)?, channel_id: r.get(1)?, channel_name: r.get(2)?, title: r.get(3)?, start: r.get(4)?, stop: r.get(5)?, status: r.get(6)?, file: r.get(7)?, size: r.get(8)?, error: r.get(9)?, rule_id: r.get(10)?, prog_start: r.get(11)?, pad_before: r.get(12)?, pad_after: r.get(13)?, catchup_at: r.get(14)? })
 }
-const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,size,error,rule_id,prog_start,pad_before,pad_after";
+const RCOLS: &str = "id,channel_id,channel_name,title,start,stop,status,file,size,error,rule_id,prog_start,pad_before,pad_after,catchup_at";
 
 impl Db {
     pub fn add_recording(&self, ch: &Chan, title: &str, start: i64, stop: i64) -> i64 {

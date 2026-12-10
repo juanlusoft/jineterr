@@ -1,5 +1,6 @@
 //! Grabaciones programadas: guardan MPEG-TS en disco usando el proxy compartido.
-use crate::{db::{Db, Recording, now}, hub::Hub, stream::Format};
+//! Las descargas de catch-up (un programa ya emitido) van aparte, con su propio ffmpeg.
+use crate::{db::{Db, Recording, now}, hub::Hub, stream::{Format, Opts}};
 use futures_util::StreamExt;
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::io::AsyncWriteExt;
@@ -49,7 +50,7 @@ async fn to_mkv(dir: &std::path::Path, file: &str) -> Result<(String, i64), Stri
     Err("ffmpeg no pudo pasarla a MKV".into())
 }
 
-fn slug(s: &str) -> String {
+pub fn slug(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     t.chars().take(40).collect()
 }
@@ -117,32 +118,83 @@ impl Recorder {
             tokio::spawn(async move {
                 let path = me.dir.join(&file);
                 let res = record(&r, &db, &hub, &path, &token).await;
-                let size = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
                 // Cortada por el apagado antes de la hora de fin: no se da por buena.
                 let interrupted = me.shutting.load(Ordering::SeqCst) && now() < r.stop - 2;
-                let (status, error): (&str, Option<String>) = match res {
-                    Ok(()) if interrupted => ("failed", Some("interrumpida por el apagado del servidor".to_string())),
-                    Ok(()) if size > 0 => (if token.is_cancelled() { "stopped" } else { "done" }, None),
-                    Ok(()) => ("failed", Some("no se recibieron datos".to_string())),
-                    Err(e) => ("failed", Some(e)),
-                };
-                // Se graba en MPEG-TS (aguanta cortes y apagados) y, ya terminada, se pasa a MKV si así está ajustado.
-                let (mut size, mut new_file) = (size, None);
-                if status != "failed" && db.rec_format() == "mkv" && !me.shutting.load(Ordering::SeqCst) {
-                    match to_mkv(&me.dir, &file).await {
-                        Ok((f, s)) => (size, new_file) = (s, Some(f)),
-                        Err(e) => eprintln!("[grabaciones] la grabación {} se queda en .ts: {e}", r.id),
-                    }
-                }
-                if let Err(e) = db.try_finish_recording(r.id, status, new_file.as_deref(), size, error.as_deref()) {
-                    eprintln!("[grabaciones] no se pudo guardar el final de la grabación {}: {e}", r.id);
-                }
-                let ev = if status == "failed" { "recording.failed" } else { "recording.done" };
-                crate::webhooks::emit(ev, crate::webhooks::recording_data(r.id, r.channel_id, &r.channel_name, &r.title, status, Some(size), error.as_deref()));
-                me.active.lock().unwrap().remove(&r.id);
+                me.finish(&db, &r, &file, res, token.is_cancelled(), interrupted).await;
             });
         }
     }
+
+    /// Cierra una grabación: decide el estado, la pasa a MKV si toca, guarda el resultado y avisa a los webhooks.
+    async fn finish(&self, db: &Db, r: &Recording, file: &str, res: Result<(), String>, cancelled: bool, interrupted: bool) {
+        let size = std::fs::metadata(self.dir.join(file)).map(|m| m.len() as i64).unwrap_or(0);
+        let (status, error): (&str, Option<String>) = match res {
+            Ok(()) if interrupted => ("failed", Some("interrumpida por el apagado del servidor".to_string())),
+            Ok(()) if size > 0 => (if cancelled { "stopped" } else { "done" }, None),
+            Ok(()) => ("failed", Some("no se recibieron datos".to_string())),
+            Err(e) => ("failed", Some(e)),
+        };
+        // Se graba en MPEG-TS (aguanta cortes y apagados) y, ya terminada, se pasa a MKV si así está ajustado.
+        let (mut size, mut new_file) = (size, None);
+        if status != "failed" && db.rec_format() == "mkv" && !self.shutting.load(Ordering::SeqCst) {
+            match to_mkv(&self.dir, file).await {
+                Ok((f, s)) => (size, new_file) = (s, Some(f)),
+                Err(e) => eprintln!("[grabaciones] la grabación {} se queda en .ts: {e}", r.id),
+            }
+        }
+        if let Err(e) = db.try_finish_recording(r.id, status, new_file.as_deref(), size, error.as_deref()) {
+            eprintln!("[grabaciones] no se pudo guardar el final de la grabación {}: {e}", r.id);
+        }
+        let ev = if status == "failed" { "recording.failed" } else { "recording.done" };
+        crate::webhooks::emit(ev, crate::webhooks::recording_data(r.id, r.channel_id, &r.channel_name, &r.title, status, Some(size), error.as_deref()));
+        self.active.lock().unwrap().remove(&r.id);
+    }
+
+    /// Descarga a disco un programa ya emitido (catch-up). `r` ya está «recording» y con archivo
+    /// (`Db::try_add_catchup_recording`); `slot` es el hueco del límite global, que se suelta al acabar.
+    /// Va tan rápido como sirva el operador. Devuelve `false` si el servidor se está apagando.
+    pub fn fetch(self: &Arc<Self>, db: Arc<Db>, r: Recording, url: String, key: Option<String>, opts: Opts, slot: impl Send + 'static) -> bool {
+        let Some(file) = r.file.clone().filter(|_| !self.shutting.load(Ordering::SeqCst)) else { return false };
+        crate::webhooks::emit("recording.start", crate::webhooks::recording_data(r.id, r.channel_id, &r.channel_name, &r.title, "recording", None, None));
+        let token = CancellationToken::new();
+        self.active.lock().unwrap().insert(r.id, token.clone());
+        let me = self.clone();
+        tokio::spawn(async move {
+            let res = download(&url, key.as_deref(), &opts, &me.dir.join(&file), &token).await;
+            drop(slot);
+            // A medias por el apagado: no se da por buena (parada a mano sí se conserva, como «stopped»).
+            let interrupted = me.shutting.load(Ordering::SeqCst);
+            me.finish(&db, &r, &file, res, token.is_cancelled(), interrupted).await;
+        });
+        true
+    }
+}
+
+/// Segundos sin recibir nada tras los que una descarga de catch-up se da por colgada.
+const FETCH_STALL: Duration = Duration::from_secs(90);
+
+/// Vuelca a `path` el tramo de catch-up de `url` (MPEG-TS) hasta que ffmpeg termina o se cancela.
+async fn download(url: &str, key: Option<&str>, opts: &Opts, path: &std::path::Path, cancel: &CancellationToken) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    let mut run = crate::stream::start_with(url, key, std::process::Stdio::piped(), Format::Ts, opts).await?;
+    let mut out = run.child.stdout.take().ok_or("ffmpeg no dio salida")?;
+    let mut f = tokio::fs::File::create(path).await.map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            n = tokio::time::timeout(FETCH_STALL, out.read(&mut buf)) => match n {
+                Ok(Ok(0)) => break,
+                Ok(Ok(n)) => f.write_all(&buf[..n]).await.map_err(|e| e.to_string())?,
+                Ok(Err(e)) => return Err(e.to_string()),
+                Err(_) => {
+                    let _ = f.flush().await;
+                    return Err("el operador dejó de enviar datos".into());
+                }
+            }
+        }
+    }
+    f.flush().await.map_err(|e| e.to_string())
 }
 
 async fn record(r: &Recording, db: &Db, hub: &Arc<Hub>, path: &std::path::Path, cancel: &CancellationToken) -> Result<(), String> {

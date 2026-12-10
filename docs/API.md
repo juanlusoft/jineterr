@@ -2,13 +2,13 @@
 
 **Español** · [English](API.en.md)
 
-Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.4 del código; la versión en marcha la da `GET /api/status`.
+Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.5 del código; la versión en marcha la da `GET /api/status`.
 
 - **URL base:** `http://HOST:9192` (puerto por defecto 9192; `--port` lo cambia). Con `--hdhr-port N` el servidor escucha además en ese puerto con un conjunto mínimo de rutas (ver [HDHomeRun](#hdhomerun)).
 - **Formato:** JSON, salvo que el endpoint indique otra cosa (HTML, M3U, XMLTV, MPEG-TS, MP4, binarios o texto).
 - **Fechas y horas:** enteros en segundos Unix (UTC).
 - **Identificadores:** `{id}` es el identificador numérico del canal, cuenta, fuente, regla, usuario, grabación o webhook según la ruta.
-- **Rutas:** son 113 combinaciones de método y ruta (106 en el puerto principal y 7 en el de `--hdhr-port`). La [tabla final](#tabla-de-rutas) las lista todas.
+- **Rutas:** son 114 combinaciones de método y ruta (107 en el puerto principal y 7 en el de `--hdhr-port`). La [tabla final](#tabla-de-rutas) las lista todas.
 
 ## Convenciones y errores
 
@@ -76,7 +76,7 @@ Interfaz web (HTML embebido en el binario). Acceso: público. Respuesta `text/ht
 Acceso: público.
 
 ```json
-{ "setup_needed": false, "version": "1.3.4" }
+{ "setup_needed": false, "version": "1.3.5" }
 ```
 
 `setup_needed` es `true` mientras no exista ningún usuario.
@@ -652,13 +652,15 @@ Lista las grabaciones, de la más reciente a la más antigua. Acceso: usuario. U
     "id": 4, "channel_id": 12, "channel_name": "La 1 HD", "title": "Telediario",
     "start": 1796640000, "stop": 1796641800, "status": "done",
     "file": "4-La_1_HD.ts", "size": 1024000, "error": null,
-    "rule_id": null, "prog_start": 1796640120, "pad_before": null, "pad_after": null
+    "rule_id": null, "prog_start": 1796640120, "pad_before": null, "pad_after": null,
+    "catchup_at": null
   }
 ]
 ```
 
-- `file`: nombre del archivo, o `null` si aún no existe. `size`: bytes. `error`: motivo si falló, o `null`.
+- `file`: nombre del archivo, o `null` si aún no existe. `size`: bytes; mientras está en `recording`, lo que ocupa el archivo en ese momento. `error`: motivo si falló, o `null`.
 - `rule_id`: regla de grabación que la creó. `prog_start`: inicio del programa sin márgenes. `pad_before` y `pad_after`: márgenes propios, en minutos.
+- `catchup_at`: solo en las descargas de catch-up, cuándo se pidió (Unix); `start` y `stop` son entonces los del programa ya emitido, y la retención por días cuenta desde `catchup_at`.
 
 ### POST /api/recordings
 
@@ -677,6 +679,20 @@ Programa una grabación. Acceso: administrador.
 Respuesta `{ "id": 5 }`.
 
 Errores: `404` `canal no encontrado`; `400` `el intervalo no es válido o ya terminó` (el fin del programa es anterior o igual al inicio, o ya pasó), `los márgenes van de 0 a 60 minutos` o `máximo 12 horas por grabación` (con márgenes incluidos).
+
+### POST /api/recordings/catchup
+
+Descarga a las grabaciones un programa ya emitido, pidiéndoselo al catch-up del operador. Acceso: administrador. El canal necesita plantilla de catch-up (`has_catchup`).
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `channel_id` | integer | sí | Canal. |
+| `start`, `stop` | integer | sí | Inicio y fin del programa (Unix, segundos). El programa tiene que haber terminado. |
+| `title` | string | no | Título; por defecto, el nombre del canal. |
+
+Respuesta `{ "id": 6 }`. La grabación nace en `recording`, con `catchup_at`, y la descarga sigue en segundo plano con su propio `ffmpeg` (no usa el hub; cuenta contra el límite global, no contra el de la cuenta). Va tan rápido como sirva el operador. Al terminar queda `done` y pasa por el mismo formato, webhooks (`recording.start`, `recording.done`, `recording.failed`) y retención que las demás; se puede parar con `/api/recordings/{id}/stop`. Si el operador no entrega nada queda `failed` con `no se recibieron datos`; si deja de enviar durante 90 s, con `el operador dejó de enviar datos`.
+
+Errores: `404` `canal no encontrado`; `400` `este canal no tiene catch-up`, `el programa todavía no ha terminado` o los de validación de [`/catchup/{id}`](#get-catchupid) (más de 6 horas, fuera de los días del operador); `409` `ese programa ya se está descargando`; `503` límite global de streams o `el servidor se está apagando`.
 
 ### DELETE /api/recordings/{id}
 
@@ -1135,7 +1151,7 @@ Respuesta `{ "version": "1.3.0" }`. Errores: `502` si GitHub no responde; `409` 
 
 ## Tabla de rutas
 
-113 combinaciones de método y ruta: 106 en el puerto principal y 7 en el de `--hdhr-port`. «Credenciales en la URL» significa usuario y contraseña de Jineterr en la propia URL, con Xtream activado.
+114 combinaciones de método y ruta: 107 en el puerto principal y 7 en el de `--hdhr-port`. «Credenciales en la URL» significa usuario y contraseña de Jineterr en la propia URL, con Xtream activado.
 
 | Método | Ruta | Acceso | Puerto |
 |---|---|---|---|
@@ -1197,6 +1213,7 @@ Respuesta `{ "version": "1.3.0" }`. Errores: `502` si GitHub no responde; `409` 
 | GET | `/catchup/{id}/play` | usuario | principal |
 | GET | `/api/recordings` | usuario | principal |
 | POST | `/api/recordings` | administrador | principal |
+| POST | `/api/recordings/catchup` | administrador | principal |
 | DELETE | `/api/recordings/{id}` | administrador | principal |
 | POST | `/api/recordings/{id}/stop` | administrador | principal |
 | GET | `/recordings/{id}/file` | usuario | principal |
