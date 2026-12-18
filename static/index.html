@@ -531,6 +531,8 @@ es:{
 "acct.urls":"Direcciones para tus reproductores",
 "acct.urls.d":"Para VLC, Plex, Jellyfin o cualquier aplicación de listas IPTV. Añade <code>&amp;group=Cine,Noticias</code> a la lista para filtrar por grupo.",
 "acct.m3u":"Lista M3U",
+"acct.m3u.sub":"Incluye el catch-up para Kodi, TiviMate y similares.",
+"acct.xmltv.sub":"Para el catch-up en Kodi, añade &past=7 y tendrás la guía de los últimos 7 días.",
 "acct.xmltv":"Guía XMLTV",
 "acct.hdhr":"HDHomeRun (con token)",
 "acct.hdhr.sub":"Para Jellyfin/Emby. Plex tiene su apartado.",
@@ -1006,6 +1008,8 @@ en:{
 "acct.urls":"URLs for your players",
 "acct.urls.d":"For VLC, Plex, Jellyfin or any IPTV playlist app. Add <code>&amp;group=Movies,News</code> to the playlist URL to filter by group.",
 "acct.m3u":"M3U playlist",
+"acct.m3u.sub":"Includes catch-up for Kodi, TiviMate and the like.",
+"acct.xmltv.sub":"For catch-up in Kodi, add &past=7 to get the guide for the last 7 days.",
 "acct.xmltv":"XMLTV guide",
 "acct.hdhr":"HDHomeRun (with token)",
 "acct.hdhr.sub":"For Jellyfin/Emby. Plex has its own section.",
@@ -1565,7 +1569,7 @@ async cuenta(){
   ${row(th('acct.tok'),th('acct.tok.sub'),`<button class="btn" data-act="tokregen">${th('btn.regen')}</button>`)}
   ${row(th('acct.lang'),th('acct.lang.sub'),`<select class="in" data-lang-sel style="width:auto">${langOpts()}</select>`)}</div>
   <div class="card"><h3>${ic('list')}${th('acct.urls')}</h3><p class="d">${th('acct.urls.d')}</p>
-  ${row(th('acct.m3u'),'',fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row(th('acct.xmltv'),'',fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row(th('acct.hdhr'),th('acct.hdhr.sub'),fieldCopy(`${o}/hdhr/${t}`,300))}${xt&&xt.enabled?row(th('sub.xtream'),th('acct.xt.sub'),fieldCopy(o,300)):''}</div>`},
+  ${row(th('acct.m3u'),th('acct.m3u.sub'),fieldCopy(`${o}/playlist.m3u?token=${t}`,300))}${row(th('acct.xmltv'),th('acct.xmltv.sub'),fieldCopy(`${o}/xmltv.xml?token=${t}`,300))}${row(th('acct.hdhr'),th('acct.hdhr.sub'),fieldCopy(`${o}/hdhr/${t}`,300))}${xt&&xt.enabled?row(th('sub.xtream'),th('acct.xt.sub'),fieldCopy(o,300)):''}</div>`},
 async listas(){
   S.accs=await jget('/api/accounts');
   return `<div class="card"><h3>${ic('list')}${t('sub.lists')}</h3><p class="d">${t('lists.d')}</p>

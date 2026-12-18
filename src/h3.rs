@@ -153,7 +153,7 @@ async fn get_php(State(a): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr
     };
     // La misma lista que `/playlist.m3u`, con las URL de stream en forma Xtream (siempre `.ts`, sea cual sea `output`).
     let base = base_url(&h);
-    let text = m3u_text(&visible(&a, Some(&u), &None), &|c: &Chan| xtream::stream_url(&base, &u.username, &pass, c.id));
+    let text = m3u_text(&visible(&a, Some(&u), &None), &|c: &Chan| xtream::stream_url(&base, &u.username, &pass, c.id), &|_| None);
     ([(header::CONTENT_TYPE, "audio/x-mpegurl")], text).into_response()
 }
 
@@ -165,7 +165,7 @@ async fn xmltv_php(State(a): State<App>, ConnectInfo(peer): ConnectInfo<SocketAd
         Ok(u) => u,
         Err(e) => return refuse(e),
     };
-    xmltv(State(a), Extension(u), Query(PlQ { group: None, ids: None })).await.into_response()
+    xmltv(State(a), Extension(u), Query(PlQ { group: None, ids: None, past: None })).await.into_response()
 }
 
 // ---- streams ----

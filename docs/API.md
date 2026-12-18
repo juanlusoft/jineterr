@@ -2,7 +2,7 @@
 
 **Español** · [English](API.en.md)
 
-Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.6 del código; la versión en marcha la da `GET /api/status`.
+Referencia de la API HTTP del servidor Jineterr, escrita a partir del código fuente (`src/main.rs` y los módulos que registran rutas: `h78.rs`, `h3.rs` y `h10.rs`), no del README. Describe la versión 1.3.7 del código; la versión en marcha la da `GET /api/status`.
 
 - **URL base:** `http://HOST:9192` (puerto por defecto 9192; `--port` lo cambia). Con `--hdhr-port N` el servidor escucha además en ese puerto con un conjunto mínimo de rutas (ver [HDHomeRun](#hdhomerun)).
 - **Formato:** JSON, salvo que el endpoint indique otra cosa (HTML, M3U, XMLTV, MPEG-TS, MP4, binarios o texto).
@@ -76,7 +76,7 @@ Interfaz web (HTML embebido en el binario). Acceso: público. Respuesta `text/ht
 Acceso: público.
 
 ```json
-{ "setup_needed": false, "version": "1.3.6" }
+{ "setup_needed": false, "version": "1.3.7" }
 ```
 
 `setup_needed` es `true` mientras no exista ningún usuario.
@@ -765,9 +765,17 @@ http://192.168.1.20:9192/stream/12?token=TOKEN
 
 `tvg-id` es la clave de guía del canal, o `jineterr.{id}` si no tiene.
 
+Los canales con catch-up llevan además `catchup="default"`, `catchup-days` (los del operador, como mucho 7: lo que conserva la guía) y `catchup-source`, que apunta al propio Jineterr y no al operador:
+
+```
+catchup-source="http://192.168.1.20:9192/catchup/12?start={utc}&end={utcend}&token=TOKEN"
+```
+
+El reproductor (Kodi con IPTV Simple, TiviMate…) sustituye `{utc}` y `{utcend}` por el inicio y el fin del programa y pide [`/catchup/{id}`](#get-catchupid). La variante Xtream (`get.php`) no lleva estos atributos.
+
 ### GET /xmltv.xml
 
-Guía XMLTV de los canales visibles: programas reales desde 6 horas atrás hasta 7 días adelante. Los canales sin programación reciben bloques de 3 horas con su nombre y la descripción `Sin guía disponible`. Con el token del HDHomeRun abierto, o con `ids=number`, el `id` de cada canal es su número (el mismo `GuideNumber` del lineup de HDHomeRun) en lugar de su clave de guía: Plex empareja y ordena la guía por ese id. Acceso: usuario; también sirve el token del HDHomeRun abierto. Parámetros: `group`, `ids`. Respuesta `application/xml; charset=utf-8`.
+Guía XMLTV de los canales visibles: programas reales desde 6 horas atrás hasta 7 días adelante. Los canales sin programación reciben bloques de 3 horas con su nombre y la descripción `Sin guía disponible`. Con el token del HDHomeRun abierto, o con `ids=number`, el `id` de cada canal es su número (el mismo `GuideNumber` del lineup de HDHomeRun) en lugar de su clave de guía: Plex empareja y ordena la guía por ese id. Acceso: usuario; también sirve el token del HDHomeRun abierto. Parámetros: `group`, `ids` y `past` (días de programas ya emitidos que se incluyen, 0–7; por defecto solo las últimas 6 horas; sirve para que el reproductor tenga guía pasada con la que ofrecer el catch-up). Respuesta `application/xml; charset=utf-8`.
 
 ### HDHomeRun
 

@@ -35,7 +35,7 @@ La interfaz está en español y en inglés: se elige sola según el navegador y 
 - **DVR**: reglas que graban solas los programas cuyo título coincide, márgenes antes y después, y retención por días o por número de grabaciones.
 
 **Salidas**
-- `/playlist.m3u` (filtro `?group=A,B`) y `/xmltv.xml`.
+- `/playlist.m3u` (filtro `?group=A,B`) y `/xmltv.xml`. La lista anuncia el catch-up de los canales que lo tienen, así que Kodi (IPTV Simple), TiviMate y similares ofrecen los programas pasados desde su guía; con `/xmltv.xml?past=7` la guía trae también los últimos 7 días.
 - **Plex, Jellyfin y Emby (HDHomeRun)**: descubrimiento automático por UDP 65001 y por SSDP/UPnP, o dirección manual `IP:puerto`. Desactivado por defecto; se activa en Ajustes → Plex / HDHomeRun porque funciona **sin login**, como un sintonizador real. Los streams usan un token propio que solo vale para ver canales, no para la API.
 - **Xtream Codes** (solo TV en directo) para TiviMate, IPTV Smarters y similares, con el usuario y la contraseña de Jineterr. Apagado por defecto.
 

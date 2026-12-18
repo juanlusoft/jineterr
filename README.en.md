@@ -35,7 +35,7 @@ The interface is available in Spanish and English: it picks one from your browse
 - **DVR**: rules that record programmes whose title matches, padding before and after, and retention by days or by number of recordings.
 
 **Outputs**
-- `/playlist.m3u` (filter with `?group=A,B`) and `/xmltv.xml`.
+- `/playlist.m3u` (filter with `?group=A,B`) and `/xmltv.xml`. The playlist advertises catch-up for the channels that have it, so Kodi (IPTV Simple), TiviMate and the like offer past programmes from their guide; with `/xmltv.xml?past=7` the guide also carries the last 7 days.
 - **Plex, Jellyfin and Emby (HDHomeRun)**: automatic discovery over UDP 65001 and SSDP/UPnP, or a manual `IP:port` address. Off by default; turn it on in Settings → Plex / HDHomeRun, because it works **without login**, like a real tuner. Streams use their own token, which is only good for watching channels, not for the API.
 - **Xtream Codes** (live TV only) for TiviMate, IPTV Smarters and the like, with your Jineterr username and password. Off by default.
 

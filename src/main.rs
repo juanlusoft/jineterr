@@ -703,6 +703,8 @@ struct PlQ {
     group: Option<String>,
     /// `number`: en `/xmltv.xml`, identificar los canales por su número.
     ids: Option<String>,
+    /// En `/xmltv.xml`, días de programas ya emitidos que se incluyen (0–7), para el catch-up de Kodi y similares.
+    past: Option<i64>,
 }
 
 /// ¿La petición original llegó por HTTPS? (lo indica el proxy inverso con X-Forwarded-Proto)
@@ -726,18 +728,26 @@ fn visible(a: &App, u: Option<&User>, group: &Option<String>) -> Vec<Chan> {
 }
 
 /// Texto M3U de una lista de canales; `url_of` da la URL de stream de cada uno (la de `/playlist.m3u` o la de Xtream).
-fn m3u_text(chans: &[Chan], url_of: &dyn Fn(&Chan) -> String) -> String {
+/// `catchup_of` da, para los canales con catch-up, la plantilla que el reproductor rellena con el inicio y el fin
+/// (`{utc}` y `{utcend}`, segundos Unix); `None` deja el canal sin esos atributos.
+fn m3u_text(chans: &[Chan], url_of: &dyn Fn(&Chan) -> String, catchup_of: &dyn Fn(&Chan) -> Option<String>) -> String {
     let mut out = String::from("#EXTM3U\n");
     for c in chans {
         let num = c.number.map(|n| format!(" tvg-chno=\"{n}\"")).unwrap_or_default();
-        out += &format!("#EXTINF:-1 tvg-id=\"{}\"{num} tvg-logo=\"{}\" group-title=\"{}\",{}\n{}\n", dummy_key(c), c.logo, c.group, c.name, url_of(c));
+        // Hacia atrás no se anuncia más de lo que la guía conserva.
+        let days = c.catchup_days.unwrap_or(7).clamp(1, jineterr::db::EPG_KEEP_PAST / 86400);
+        let cu = catchup_of(c).map(|u| format!(" catchup=\"default\" catchup-source=\"{u}\" catchup-days=\"{days}\"")).unwrap_or_default();
+        out += &format!("#EXTINF:-1 tvg-id=\"{}\"{num}{cu} tvg-logo=\"{}\" group-title=\"{}\",{}\n{}\n", dummy_key(c), c.logo, c.group, c.name, url_of(c));
     }
     out
 }
 
 async fn playlist(State(a): State<App>, Extension(u): Extension<User>, h: HeaderMap, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
     let base = base_url(&h);
-    let out = m3u_text(&visible(&a, Some(&u), &q.group), &|c: &Chan| format!("{base}/stream/{}?token={}", c.id, u.api_token));
+    // El catch-up apunta al de Jineterr (`/catchup/{id}`), no al del operador: la plantilla original no sale de aquí.
+    let out = m3u_text(&visible(&a, Some(&u), &q.group), &|c: &Chan| format!("{base}/stream/{}?token={}", c.id, u.api_token), &|c: &Chan| {
+        c.catchup_source.is_some().then(|| format!("{base}/catchup/{}?start={{utc}}&end={{utcend}}&token={}", c.id, u.api_token))
+    });
     ([(header::CONTENT_TYPE, "audio/x-mpegurl")], out)
 }
 
@@ -763,7 +773,7 @@ fn xmltv_channels(chans: &[Chan], by_number: bool) -> Vec<(String, String, Strin
     out
 }
 
-/// Guía XMLTV de los canales visibles (de 6 h atrás a 7 días adelante).
+/// Guía XMLTV de los canales visibles (de 6 h atrás, o `past` días, a 7 días adelante).
 /// Con el token del HDHomeRun abierto, o con `?ids=number`, los canales se identifican por su número.
 async fn xmltv(State(a): State<App>, Extension(u): Extension<User>, axum::extract::Query(q): axum::extract::Query<PlQ>) -> impl IntoResponse {
     let by_number = u.id == 0 || q.ids.as_deref() == Some("number");
@@ -790,7 +800,8 @@ async fn xmltv(State(a): State<App>, Extension(u): Extension<User>, axum::extrac
 ";
     }
     let mut has = std::collections::HashSet::new();
-    for p in &a.db.programmes_between(t - 6 * 3600, t + 7 * 86400) {
+    let back = (q.past.unwrap_or(0).clamp(0, jineterr::db::EPG_KEEP_PAST / 86400) * 86400).max(6 * 3600);
+    for p in &a.db.programmes_between(t - back, t + 7 * 86400) {
         let Some(to) = ids.get(p.channel.as_str()) else { continue };
         has.insert(p.channel.clone());
         for id in to {
@@ -2109,6 +2120,23 @@ mod user_limit_tests {
         let u = user(false, &["Cine"]);
         assert!(rec_ok(&a, &u, &r_cine) && !rec_ok(&a, &u, &r_dep));
         assert!(rec_ok(&a, &user(false, &[]), &r_dep) && rec_ok(&a, &user(true, &["Cine"]), &r_dep));
+    }
+
+    /// La lista exportada anuncia el catch-up apuntando a Jineterr (Kodi, TiviMate…), sin revelar la plantilla del operador.
+    #[test]
+    fn playlist_exports_catchup_pointing_at_jineterr() {
+        let (a, _d) = app();
+        let acc = a.db.add_account("A", None, 0);
+        a.db.sync_account(acc, &parse_m3u("#EXTM3U\n#EXTINF:-1 catchup-source=\"http://operador/secreto?s={start_iso}\" catchup-days=\"180\",Con\nhttp://x/1\n#EXTINF:-1,Sin\nhttp://x/2\n"));
+        let out = m3u_text(&a.db.channels(), &|c: &Chan| format!("http://h/stream/{}?token=T", c.id), &|c: &Chan| c.catchup_source.is_some().then(|| format!("http://h/catchup/{}?start={{utc}}&end={{utcend}}&token=T", c.id)));
+        assert!(out.contains(r#" catchup="default" catchup-source="http://h/catchup/1?start={utc}&end={utcend}&token=T" catchup-days="7" "#), "{out}");
+        assert!(!out.contains("operador") && out.matches("catchup-source").count() == 1, "{out}");
+        // Lo que escribe se vuelve a leer igual, y la plantilla rellenada es una petición válida a /catchup.
+        let back = parse_m3u(&out);
+        assert_eq!((back[0].catchup_days, back[1].catchup.clone()), (Some(7), None));
+        assert_eq!(jineterr::catchup::build_url(back[0].catchup.as_deref().unwrap(), 100, 200), "http://h/catchup/1?start=100&end=200&token=T");
+        // La variante Xtream no los lleva: sus clientes usan `tv_archive`.
+        assert!(!m3u_text(&a.db.channels(), &|_| String::new(), &|_| None).contains("catchup"));
     }
 
     #[test]
